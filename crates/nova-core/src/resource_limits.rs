@@ -141,15 +141,22 @@ fn skip_payload(
     length: u64,
     limits: &ResourceLimits,
 ) -> Result<(), ResourceLimitError> {
-    let maximum = limits.max_string_bytes;
+    let length = match usize::try_from(length) {
+        Ok(length) => length,
+        Err(_) => {
+            return Err(ResourceLimitError::StringTooLarge {
+                actual: usize::MAX,
+                maximum: limits.max_string_bytes,
+            });
+        }
+    };
 
-    if length > maximum as u64 {
-        let actual = usize::try_from(length).unwrap_or(usize::MAX);
-
-        return Err(ResourceLimitError::StringTooLarge { actual, maximum });
+    if length > limits.max_string_bytes {
+        return Err(ResourceLimitError::StringTooLarge {
+            actual: length,
+            maximum: limits.max_string_bytes,
+        });
     }
-
-    let length = usize::try_from(length).map_err(|_| ResourceLimitError::InvalidCborStructure)?;
 
     let end = position
         .checked_add(length)
@@ -178,13 +185,15 @@ fn validate_depth(depth: usize, limits: &ResourceLimits) -> Result<(), ResourceL
     Ok(())
 }
 
-/// Check a CBOR collection size.
+/// Check a CBOR collection size without potentially truncating usize.
 fn validate_collection_size(count: u64, limits: &ResourceLimits) -> Result<(), ResourceLimitError> {
-    if count > limits.max_collection_items as u64 {
-        return Err(ResourceLimitError::CollectionTooLarge {
-            actual: count,
-            maximum: limits.max_collection_items,
-        });
+    if let Ok(maximum_as_u64) = u64::try_from(limits.max_collection_items) {
+        if count > maximum_as_u64 {
+            return Err(ResourceLimitError::CollectionTooLarge {
+                actual: count,
+                maximum: limits.max_collection_items,
+            });
+        }
     }
 
     Ok(())
@@ -201,7 +210,9 @@ fn scan_item(
         .get(*position)
         .ok_or(ResourceLimitError::InvalidCborStructure)?;
 
-    *position += 1;
+    *position = position
+        .checked_add(1)
+        .ok_or(ResourceLimitError::InvalidCborStructure)?;
 
     let major = initial >> 5;
     let additional = initial & 0x1f;
@@ -270,10 +281,10 @@ fn scan_item(
         // Simple values.
         // Floating-point values are deliberately excluded from this profile.
         7 => match additional {
-            0..=24 => {
-                if additional == 24 {
-                    read_argument(bytes, position, additional)?;
-                }
+            0..=23 => {}
+
+            24 => {
+                read_argument(bytes, position, additional)?;
             }
 
             25..=27 => {
@@ -436,6 +447,36 @@ mod tests {
     #[test]
     fn rejects_indefinite_length_arrays() {
         let bytes = [0x9f, 0x01, 0x02, 0xff];
+
+        assert_eq!(
+            test_limits().validate_cbor_structure(&bytes),
+            Err(ResourceLimitError::InvalidCborStructure)
+        );
+    }
+
+    #[test]
+    fn rejects_trailing_bytes_after_valid_item() {
+        let bytes = [0x01, 0x02];
+
+        assert_eq!(
+            test_limits().validate_cbor_structure(&bytes),
+            Err(ResourceLimitError::InvalidCborStructure)
+        );
+    }
+
+    #[test]
+    fn rejects_truncated_text_payload() {
+        let bytes = [0x63, b'a', b'b'];
+
+        assert_eq!(
+            test_limits().validate_cbor_structure(&bytes),
+            Err(ResourceLimitError::InvalidCborStructure)
+        );
+    }
+
+    #[test]
+    fn rejects_truncated_integer_argument() {
+        let bytes = [0x1b, 0x00, 0x00];
 
         assert_eq!(
             test_limits().validate_cbor_structure(&bytes),

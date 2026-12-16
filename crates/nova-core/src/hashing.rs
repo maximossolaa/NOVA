@@ -75,6 +75,27 @@ pub fn hash_bytes(algorithm: HashAlgorithm, input: &[u8]) -> Hash256 {
     }
 }
 
+/// Fixed-size header used by the experimental domain separation format.
+///
+/// Layout:
+///
+/// MAGIC           = b"NOVA-HASH\0" (10 bytes)
+/// FORMAT_VERSION  = u16 big-endian (2 bytes)
+/// DOMAIN_ID       = u16 big-endian (2 bytes)
+/// PAYLOAD_LENGTH  = u64 big-endian (8 bytes)
+///
+/// Total: 22 bytes.
+fn build_domain_header(domain: HashDomain, payload_length: u64) -> [u8; 22] {
+    let mut header = [0u8; 22];
+
+    header[0..10].copy_from_slice(b"NOVA-HASH\0");
+    header[10..12].copy_from_slice(&DOMAIN_FORMAT_VERSION.to_be_bytes());
+    header[12..14].copy_from_slice(&(domain as u16).to_be_bytes());
+    header[14..22].copy_from_slice(&payload_length.to_be_bytes());
+
+    header
+}
+
 /// Builds the experimental domain-separated preimage.
 ///
 /// Format:
@@ -90,29 +111,71 @@ pub fn build_domain_preimage(domain: HashDomain, payload: &[u8]) -> Result<Vec<u
     let payload_length =
         u64::try_from(payload.len()).map_err(|_| "payload length exceeds u64".to_owned())?;
 
-    let mut preimage = Vec::with_capacity(22 + payload.len());
+    let total_length = 22usize
+        .checked_add(payload.len())
+        .ok_or_else(|| "preimage length overflow".to_owned())?;
 
-    preimage.extend_from_slice(b"NOVA-HASH\0");
-    preimage.extend_from_slice(&DOMAIN_FORMAT_VERSION.to_be_bytes());
-    preimage.extend_from_slice(&(domain as u16).to_be_bytes());
-    preimage.extend_from_slice(&payload_length.to_be_bytes());
+    let header = build_domain_header(domain, payload_length);
+
+    let mut preimage = Vec::new();
+
+    preimage
+        .try_reserve_exact(total_length)
+        .map_err(|error| format!("unable to reserve preimage memory: {error}"))?;
+
+    preimage.extend_from_slice(&header);
     preimage.extend_from_slice(payload);
 
     Ok(preimage)
 }
 
-/// Calculates a domain-separated hash.
+/// Calculates a domain-separated hash incrementally.
 ///
-/// This function does not serialize objects.
-/// Callers must provide the exact bytes to be hashed.
+/// The hash input is exactly:
+///
+/// MAGIC || FORMAT_VERSION || DOMAIN_ID || PAYLOAD_LENGTH || PAYLOAD
+///
+/// Unlike building a complete preimage, this function feeds the
+/// header and payload directly into the selected hashing algorithm.
+///
+/// This avoids allocating and copying a second buffer containing
+/// the complete payload.
 pub fn hash_bytes_with_domain(
     algorithm: HashAlgorithm,
     domain: HashDomain,
     payload: &[u8],
 ) -> Result<Hash256, String> {
-    let preimage = build_domain_preimage(domain, payload)?;
+    let payload_length =
+        u64::try_from(payload.len()).map_err(|_| "payload length exceeds u64".to_owned())?;
 
-    Ok(hash_bytes(algorithm, &preimage))
+    let header = build_domain_header(domain, payload_length);
+
+    let result = match algorithm {
+        HashAlgorithm::Sha256 => {
+            let mut hasher = Sha256::new();
+
+            hasher.update(header);
+            hasher.update(payload);
+
+            let digest = hasher.finalize();
+
+            let mut output = [0u8; 32];
+            output.copy_from_slice(&digest);
+
+            Hash256(output)
+        }
+
+        HashAlgorithm::Blake3 => {
+            let mut hasher = blake3::Hasher::new();
+
+            hasher.update(&header);
+            hasher.update(payload);
+
+            Hash256(*hasher.finalize().as_bytes())
+        }
+    };
+
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -183,6 +246,18 @@ mod tests {
     }
 
     #[test]
+    fn domain_header_has_expected_structure() {
+        let header = build_domain_header(HashDomain::Transaction, 3);
+
+        let expected = [
+            0x4e, 0x4f, 0x56, 0x41, 0x2d, 0x48, 0x41, 0x53, 0x48, 0x00, 0x00, 0x01, 0x00, 0x01,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03,
+        ];
+
+        assert_eq!(header, expected);
+    }
+
+    #[test]
     fn domain_preimage_has_expected_structure() {
         let preimage = build_domain_preimage(HashDomain::Transaction, b"abc").unwrap();
 
@@ -212,6 +287,35 @@ mod tests {
             "ecaab92cbb0d372b77de85abe931a0a2\
              dcf0d8261b959c3d4a9850d29368170d"
         );
+    }
+
+    #[test]
+    fn incremental_sha256_matches_preimage_hash() {
+        let payload = b"NOVA incremental hashing test";
+
+        let preimage = build_domain_preimage(HashDomain::Transaction, payload).unwrap();
+
+        let expected = sha256(&preimage);
+
+        let actual =
+            hash_bytes_with_domain(HashAlgorithm::Sha256, HashDomain::Transaction, payload)
+                .unwrap();
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn incremental_blake3_matches_preimage_hash() {
+        let payload = b"NOVA incremental hashing test";
+
+        let preimage = build_domain_preimage(HashDomain::Block, payload).unwrap();
+
+        let expected = blake3_hash(&preimage);
+
+        let actual =
+            hash_bytes_with_domain(HashAlgorithm::Blake3, HashDomain::Block, payload).unwrap();
+
+        assert_eq!(actual, expected);
     }
 
     #[test]
