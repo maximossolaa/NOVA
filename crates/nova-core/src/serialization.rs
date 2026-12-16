@@ -117,6 +117,25 @@ mod tests {
     }
 
     #[test]
+    fn transaction_matches_fixed_deterministic_cbor_vector() {
+        let tx = sample_transaction();
+        let bytes = encode_transaction(&tx).unwrap();
+        let actual = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+
+        // Fixed regression vector for schema version 1 and this transaction.
+        let expected = concat!(
+            "a5",
+            "656e6f6e6365", "07",
+            "66616d6f756e74", "1864",
+            "6673656e646572", "6b6e6f76613173656e646572",
+            "69726563697069656e74", "6e6e6f766131726563697069656e74",
+            "6e736368656d615f76657273696f6e", "01"
+        );
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
     fn amount_above_u64_is_supported_by_cbor_bignum() {
         let mut tx = sample_transaction();
         tx.amount = u64::MAX as u128 + 1;
