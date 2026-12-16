@@ -51,6 +51,11 @@ A NOVA é uma iniciativa de pesquisa e desenvolvimento de uma infraestrutura mon
 
 Consulte [`docs/DECISIONS.md`](docs/DECISIONS.md) para o registro de status e [`docs/ROADMAP.md`](docs/ROADMAP.md) para as etapas de trabalho.
 
+## Licenciamento
+
+- **Código-fonte:** licenciado sob a Apache License 2.0. Consulte [`LICENSE`](LICENSE).
+- **Documentação:** terá uma licença própria, separada da licença do código. A licença documental ainda não foi definida; portanto, a Apache 2.0 não deve ser interpretada como autorização geral para reutilizar os textos e materiais de documentação.
+
 ## Como colaborar
 
 Leia [`CONTRIBUTING.md`](CONTRIBUTING.md). No início, contribuições prioritárias são pesquisa, revisão crítica, documentação, análise de ameaças e protótipos isolados. Não aceite como oficial nenhum token, contrato, endereço ou software que não tenha sido publicado e verificado pelos canais oficiais do projeto.
