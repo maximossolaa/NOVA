@@ -1,0 +1,127 @@
+//! Experimental deterministic CBOR serialization for NOVA.
+//!
+//! This is a prototyping profile, not a finalized wire protocol.
+//! It uses RFC 8949 core deterministic encoding and an explicit schema version.
+//! Floats, maps supplied by callers, and indefinite-length items are not part
+//! of the NOVA data model in this module.
+
+use serde::Serialize;
+
+use crate::{Block, Transaction};
+
+const SCHEMA_VERSION: u64 = 1;
+
+/// Encode a transaction using the experimental NOVA deterministic-CBOR profile.
+pub fn encode_transaction(transaction: &Transaction) -> Result<Vec<u8>, String> {
+    let wire = TransactionWire {
+        schema_version: SCHEMA_VERSION,
+        sender: &transaction.sender,
+        recipient: &transaction.recipient,
+        amount: transaction.amount,
+        nonce: transaction.nonce,
+    };
+    cbor2::to_canonical_vec(&wire).map_err(|error| error.to_string())
+}
+
+/// Encode a block using the experimental NOVA deterministic-CBOR profile.
+pub fn encode_block(block: &Block) -> Result<Vec<u8>, String> {
+    let transactions = block
+        .transactions
+        .iter()
+        .map(|transaction| TransactionWire {
+            schema_version: SCHEMA_VERSION,
+            sender: &transaction.sender,
+            recipient: &transaction.recipient,
+            amount: transaction.amount,
+            nonce: transaction.nonce,
+        })
+        .collect();
+
+    let wire = BlockWire {
+        schema_version: SCHEMA_VERSION,
+        height: block.header.height,
+        previous_block_id: &block.header.previous_block_id,
+        timestamp_unix_seconds: block.header.timestamp_unix_seconds,
+        transactions,
+    };
+    cbor2::to_canonical_vec(&wire).map_err(|error| error.to_string())
+}
+
+#[derive(Serialize)]
+struct TransactionWire<'a> {
+    schema_version: u64,
+    sender: &'a str,
+    recipient: &'a str,
+    amount: u128,
+    nonce: u64,
+}
+
+#[derive(Serialize)]
+struct BlockWire<'a> {
+    schema_version: u64,
+    height: u64,
+    previous_block_id: &'a Option<String>,
+    timestamp_unix_seconds: u64,
+    transactions: Vec<TransactionWire<'a>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{BlockHeader, Transaction};
+
+    fn sample_transaction() -> Transaction {
+        Transaction {
+            sender: "nova1sender".into(),
+            recipient: "nova1recipient".into(),
+            amount: 100,
+            nonce: 7,
+        }
+    }
+
+    #[test]
+    fn transaction_encoding_is_repeatable_and_valid_cbor() {
+        let tx = sample_transaction();
+        let first = encode_transaction(&tx).unwrap();
+        let second = encode_transaction(&tx).unwrap();
+
+        assert_eq!(first, second);
+        assert!(cbor2::validate_slice(&first).is_ok());
+    }
+
+    #[test]
+    fn transaction_encoding_changes_when_data_changes() {
+        let tx = sample_transaction();
+        let original = encode_transaction(&tx).unwrap();
+
+        let mut changed = tx;
+        changed.amount += 1;
+
+        assert_ne!(original, encode_transaction(&changed).unwrap());
+    }
+
+    #[test]
+    fn block_encoding_is_repeatable_and_valid_cbor() {
+        let block = Block {
+            header: BlockHeader {
+                height: 0,
+                previous_block_id: None,
+                timestamp_unix_seconds: 1,
+            },
+            transactions: vec![sample_transaction()],
+        };
+
+        let bytes = encode_block(&block).unwrap();
+        assert_eq!(bytes, encode_block(&block).unwrap());
+        assert!(cbor2::validate_slice(&bytes).is_ok());
+    }
+
+    #[test]
+    fn amount_above_u64_is_supported_by_cbor_bignum() {
+        let mut tx = sample_transaction();
+        tx.amount = u64::MAX as u128 + 1;
+
+        let bytes = encode_transaction(&tx).unwrap();
+        assert!(cbor2::validate_slice(&bytes).is_ok());
+    }
+}
