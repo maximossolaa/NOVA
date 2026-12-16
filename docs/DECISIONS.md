@@ -17,6 +17,13 @@ Este documento separa decisões confirmadas de preferências, propostas e pergun
 | Fundação | Definida pelo fundador | Um único fundador inicial; isso não implica autoridade permanente de controle |
 | Independência | Princípio conceitual escolhido | A rede deve poder continuar sem depender do fundador |
 
+## Decisões de licenciamento
+
+| Tema | Estado | Registro |
+|---|---|---|
+| Código-fonte | Aprovada em 16/12/2026 | Apache License 2.0; arquivo `LICENSE` na raiz do repositório |
+| Documentação | Separação aprovada; licença pendente | A documentação terá licença própria, distinta da licença do código. CC BY 4.0 é a recomendação em avaliação, ainda não aprovada. |
+
 ## Preferências e princípios em discussão — não são especificações finais
 
 - Preferência pela opção adaptativa (D) para barreira de entrada de validadores.
