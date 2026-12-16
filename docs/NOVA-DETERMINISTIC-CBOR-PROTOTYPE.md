@@ -49,3 +49,21 @@ From the repository root:
 6. Only after review, decide whether this encoding belongs in the protocol.
 
 Do not use this prototype to hold, transfer, or represent real funds.
+
+## Fixed transaction golden vector
+
+The test suite now includes a fixed hexadecimal vector for a transaction with:
+
+- schema_version = 1
+- sender = `nova1sender`
+- recipient = `nova1recipient`
+- amount = 100
+- nonce = 7
+
+Expected bytes:
+
+```
+a5656e6f6e63650766616d6f756e7418646673656e6465726b6e6f76613173656e64657269726563697069656e746e6e6f766131726563697069656e746e736368656d615f76657273696f6e01
+```
+
+This is a regression vector for the current experimental schema, not yet a permanent network compatibility promise.
