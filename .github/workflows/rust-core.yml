@@ -1,0 +1,29 @@
+name: Rust core checks
+
+on:
+  push:
+    branches:
+      - prototype/rust-core
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Compile and test NOVA core
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check workspace
+        run: cargo check --workspace
+
+      - name: Run unit tests
+        run: cargo test --workspace
