@@ -149,6 +149,9 @@ mod tests {
             },
             transactions: vec![],
         };
-        assert_eq!(block.validate_structure(), Err(ValidationError::MissingParent));
+        assert_eq!(
+            block.validate_structure(),
+            Err(ValidationError::MissingParent)
+        );
     }
 }
