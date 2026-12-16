@@ -29,6 +29,7 @@ A NOVA é uma iniciativa de pesquisa e desenvolvimento de uma infraestrutura mon
 - Arquitetura híbrida como direção de pesquisa.
 - Integração opcional com stablecoins, mantendo NOVA como moeda nativa principal.
 - Projeto público e aberto desde o início; fundador inicial único, sem pressupor controle permanente.
+- Governança de desenvolvimento em modelo híbrido: revisão técnica por mantenedores e deliberação comunitária para mudanças relevantes do protocolo. O processo vinculante ainda está em elaboração.
 
 ### Preferências e propostas ainda não especificadas
 - Barreira adaptativa para validadores é a preferência atual do fundador, mas seus critérios não foram aprovados.
@@ -42,14 +43,14 @@ A NOVA é uma iniciativa de pesquisa e desenvolvimento de uma infraestrutura mon
 - Política monetária completa e parâmetros de emissão.
 - Distribuição inicial e regras da reserva de desenvolvimento.
 - Modelo de validadores, staking, delegação, recompensas e penalidades.
-- Governança de atualizações e proteção contra concentração.
+- Governança vinculante de atualizações, NIPs, quóruns e proteção contra concentração.
 - Arquitetura de privacidade.
 - Escalabilidade, taxas e desempenho.
 - Stack de implementação e criptografia pós-quântica.
 - Modelo de integração com stablecoins.
 - Plano de lançamento, auditoria e aspectos jurídicos.
 
-Consulte [`docs/DECISIONS.md`](docs/DECISIONS.md) para o registro de status e [`docs/ROADMAP.md`](docs/ROADMAP.md) para as etapas de trabalho.
+Consulte [`docs/DECISIONS.md`](docs/DECISIONS.md) para o registro de status, [`docs/GOVERNANCE-DRAFT.md`](docs/GOVERNANCE-DRAFT.md) para o modelo de governança em elaboração e [`docs/ROADMAP.md`](docs/ROADMAP.md) para as etapas de trabalho.
 
 ## Licenciamento
 
@@ -58,7 +59,7 @@ Consulte [`docs/DECISIONS.md`](docs/DECISIONS.md) para o registro de status e [`
 
 ## Como colaborar
 
-Leia [`CONTRIBUTING.md`](CONTRIBUTING.md). No início, contribuições prioritárias são pesquisa, revisão crítica, documentação, análise de ameaças e protótipos isolados. Não aceite como oficial nenhum token, contrato, endereço ou software que não tenha sido publicado e verificado pelos canais oficiais do projeto.
+Leia [`CONTRIBUTING.md`](CONTRIBUTING.md) e [`DCO.md`](DCO.md). O modelo de revisão e deliberação está descrito em [`docs/GOVERNANCE-DRAFT.md`](docs/GOVERNANCE-DRAFT.md). No início, contribuições prioritárias são pesquisa, revisão crítica, documentação, análise de ameaças e protótipos isolados. Não aceite como oficial nenhum token, contrato, endereço ou software que não tenha sido publicado e verificado pelos canais oficiais do projeto.
 
 ## Aviso
 
