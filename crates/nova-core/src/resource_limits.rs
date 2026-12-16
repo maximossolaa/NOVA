@@ -9,6 +9,9 @@ use crate::{Block, Transaction};
 /// This is an implementation safeguard, not a protocol parameter.
 const MAX_CBOR_NESTING_DEPTH: usize = 64;
 
+/// Maximum byte length for a CBOR positive bignum representing u128.
+const MAX_BIGNUM_BYTES: u64 = 16;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResourceLimits {
     pub max_cbor_bytes: usize,
@@ -45,7 +48,13 @@ impl ResourceLimits {
 
     /// Validate CBOR nesting depth, aggregate collection items and payload sizes.
     ///
-    /// This structural scan runs before CBOR decoding.
+    /// This structural scan also enforces the experimental NOVA CBOR profile:
+    /// - only tag 2 is accepted;
+    /// - tag 2 must contain a minimal positive bignum of 9 to 16 bytes;
+    /// - only false, true and null are accepted as simple values;
+    /// - floating-point values and indefinite-length items are rejected.
+    ///
+    /// This scan runs before CBOR decoding.
     pub fn validate_cbor_structure(&self, bytes: &[u8]) -> Result<(), ResourceLimitError> {
         self.validate_cbor_size(bytes)?;
 
@@ -167,6 +176,57 @@ fn skip_payload(
         .ok_or(ResourceLimitError::InvalidCborStructure)?;
 
     if end > bytes.len() {
+        return Err(ResourceLimitError::InvalidCborStructure);
+    }
+
+    *position = end;
+
+    Ok(())
+}
+
+/// Validate a CBOR positive bignum (tag 2).
+///
+/// The NOVA experimental profile accepts only values that:
+/// - use a byte string;
+/// - contain between 9 and 16 bytes;
+/// - have no leading zero byte.
+///
+/// A 9-byte minimum ensures the value exceeds u64::MAX.
+/// A 16-byte maximum ensures it fits in u128.
+fn scan_positive_bignum(bytes: &[u8], position: &mut usize) -> Result<(), ResourceLimitError> {
+    let initial = *bytes
+        .get(*position)
+        .ok_or(ResourceLimitError::InvalidCborStructure)?;
+
+    *position = position
+        .checked_add(1)
+        .ok_or(ResourceLimitError::InvalidCborStructure)?;
+
+    let major = initial >> 5;
+    let additional = initial & 0x1f;
+
+    if major != 2 {
+        return Err(ResourceLimitError::InvalidCborStructure);
+    }
+
+    let length = read_argument(bytes, position, additional)?;
+
+    if !(9..=MAX_BIGNUM_BYTES).contains(&length) {
+        return Err(ResourceLimitError::InvalidCborStructure);
+    }
+
+    let length_usize =
+        usize::try_from(length).map_err(|_| ResourceLimitError::InvalidCborStructure)?;
+
+    let end = position
+        .checked_add(length_usize)
+        .ok_or(ResourceLimitError::InvalidCborStructure)?;
+
+    let payload = bytes
+        .get(*position..end)
+        .ok_or(ResourceLimitError::InvalidCborStructure)?;
+
+    if payload.first() == Some(&0) {
         return Err(ResourceLimitError::InvalidCborStructure);
     }
 
@@ -314,7 +374,11 @@ fn scan_item(
 
         // Tags.
         6 => {
-            read_argument(bytes, position, additional)?;
+            let tag = read_argument(bytes, position, additional)?;
+
+            if tag != 2 {
+                return Err(ResourceLimitError::InvalidCborStructure);
+            }
 
             let next_depth = depth
                 .checked_add(1)
@@ -322,25 +386,17 @@ fn scan_item(
 
             validate_depth(next_depth, limits)?;
 
-            scan_item(bytes, position, next_depth, items_seen, limits)?;
+            scan_positive_bignum(bytes, position)?;
         }
 
         // Simple values.
-        // Floating-point values are deliberately excluded from this profile.
+        // Only false, true and null are permitted.
         7 => match additional {
-            0..=23 => {}
+            20..=22 => {}
 
-            24 => {
-                read_argument(bytes, position, additional)?;
-            }
-
-            25..=27 => {
-                return Err(ResourceLimitError::InvalidCborStructure);
-            }
-
-            _ => {
-                return Err(ResourceLimitError::InvalidCborStructure);
-            }
+            // Unassigned values, undefined, floats, reserved values
+            // and additional-byte simple values are rejected.
+            _ => return Err(ResourceLimitError::InvalidCborStructure),
         },
 
         _ => return Err(ResourceLimitError::InvalidCborStructure),
@@ -437,8 +493,6 @@ mod tests {
         let bytes = [0x81, 0x81, 0x81, 0x81, 0x01];
 
         let mut limits = test_limits();
-
-        // Keep the collection budget from masking the depth violation.
         limits.max_collection_items = 10;
 
         assert!(matches!(
@@ -466,9 +520,6 @@ mod tests {
 
     #[test]
     fn rejects_nested_collections_above_aggregate_limit() {
-        // Outer array: 2 elements.
-        // First inner array: 1 element.
-        // The aggregate reaches 3 and exceeds the configured limit of 2.
         let bytes = [0x82, 0x81, 0x01, 0x81, 0x02];
 
         assert!(matches!(
@@ -492,7 +543,6 @@ mod tests {
 
     #[test]
     fn map_counts_keys_and_values_toward_aggregate_limit() {
-        // One map pair contributes two items: key and value.
         let bytes = [0xa1, 0x01, 0x02];
 
         assert!(test_limits().validate_cbor_structure(&bytes).is_ok());
@@ -500,9 +550,6 @@ mod tests {
 
     #[test]
     fn rejects_nested_collection_inside_map_when_aggregate_exceeds_limit() {
-        // Map: one key + one value = 2 items.
-        // Value is an array with one element = 1 additional item.
-        // Aggregate: 3.
         let bytes = [0xa1, 0x01, 0x81, 0x02];
 
         assert!(matches!(
@@ -579,6 +626,117 @@ mod tests {
     #[test]
     fn rejects_truncated_integer_argument() {
         let bytes = [0x1b, 0x00, 0x00];
+
+        assert_eq!(
+            test_limits().validate_cbor_structure(&bytes),
+            Err(ResourceLimitError::InvalidCborStructure)
+        );
+    }
+
+    #[test]
+    fn accepts_false_true_and_null() {
+        for bytes in [&[0xf4][..], &[0xf5][..], &[0xf6][..]] {
+            assert!(test_limits().validate_cbor_structure(bytes).is_ok());
+        }
+    }
+
+    #[test]
+    fn rejects_undefined_simple_value() {
+        assert_eq!(
+            test_limits().validate_cbor_structure(&[0xf7]),
+            Err(ResourceLimitError::InvalidCborStructure)
+        );
+    }
+
+    #[test]
+    fn rejects_unassigned_simple_value() {
+        assert_eq!(
+            test_limits().validate_cbor_structure(&[0xf0]),
+            Err(ResourceLimitError::InvalidCborStructure)
+        );
+    }
+
+    #[test]
+    fn rejects_additional_byte_simple_value() {
+        assert_eq!(
+            test_limits().validate_cbor_structure(&[0xf8, 0x20]),
+            Err(ResourceLimitError::InvalidCborStructure)
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_cbor_tag() {
+        assert_eq!(
+            test_limits().validate_cbor_structure(&[0xc1, 0x00]),
+            Err(ResourceLimitError::InvalidCborStructure)
+        );
+    }
+
+    #[test]
+    fn accepts_minimal_positive_bignum() {
+        let bytes = [
+            0xc2, 0x49, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+
+        assert!(test_limits().validate_cbor_structure(&bytes).is_ok());
+    }
+
+    #[test]
+    fn accepts_maximum_width_positive_bignum() {
+        let mut bytes = vec![0xc2, 0x50];
+        bytes.push(0x01);
+        bytes.extend_from_slice(&[0xff; 15]);
+
+        assert!(test_limits().validate_cbor_structure(&bytes).is_ok());
+    }
+
+    #[test]
+    fn rejects_bignum_that_fits_in_u64() {
+        let bytes = [0xc2, 0x41, 0x01];
+
+        assert_eq!(
+            test_limits().validate_cbor_structure(&bytes),
+            Err(ResourceLimitError::InvalidCborStructure)
+        );
+    }
+
+    #[test]
+    fn rejects_bignum_with_leading_zero() {
+        let bytes = [
+            0xc2, 0x49, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+
+        assert_eq!(
+            test_limits().validate_cbor_structure(&bytes),
+            Err(ResourceLimitError::InvalidCborStructure)
+        );
+    }
+
+    #[test]
+    fn rejects_bignum_above_u128_width() {
+        let mut bytes = vec![0xc2, 0x51];
+        bytes.push(0x01);
+        bytes.extend_from_slice(&[0x00; 16]);
+
+        assert_eq!(
+            test_limits().validate_cbor_structure(&bytes),
+            Err(ResourceLimitError::InvalidCborStructure)
+        );
+    }
+
+    #[test]
+    fn rejects_bignum_with_non_byte_string_payload() {
+        let bytes = [0xc2, 0x01];
+
+        assert_eq!(
+            test_limits().validate_cbor_structure(&bytes),
+            Err(ResourceLimitError::InvalidCborStructure)
+        );
+    }
+
+    #[test]
+    fn rejects_truncated_bignum_payload() {
+        let bytes = [0xc2, 0x49, 0x01, 0x02];
 
         assert_eq!(
             test_limits().validate_cbor_structure(&bytes),
