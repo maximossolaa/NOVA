@@ -37,3 +37,8 @@ Este processo é um rascunho para discussão. Ainda não é um mecanismo de gove
 - Declare conflitos de interesse relevantes.
 - Não publique dados pessoais, segredos, chaves privadas ou vulnerabilidades exploráveis em detalhes antes de coordenar divulgação responsável.
 - Não envie código que prometa segurança sem testes e revisão.
+
+
+## Licença das contribuições
+
+Ao enviar documentação original para inclusão neste repositório, o colaborador deve ter os direitos necessários e concorda que a contribuição seja disponibilizada sob CC BY 4.0, conforme `LICENSE-DOCS`. Contribuições de código-fonte seguem Apache License 2.0, conforme `LICENSE`. O colaborador mantém os direitos autorais que possui sobre sua contribuição; a licença concede ao público os direitos descritos na licença aplicável. Material de terceiros deve ser identificado e só pode ser incluído quando houver autorização e atribuição adequadas.
