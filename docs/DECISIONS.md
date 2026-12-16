@@ -22,7 +22,7 @@ Este documento separa decisões confirmadas de preferências, propostas e pergun
 | Tema | Estado | Registro |
 |---|---|---|
 | Código-fonte | Aprovada em 16/12/2026 | Apache License 2.0; arquivo `LICENSE` na raiz do repositório |
-| Documentação | Separação aprovada; licença pendente | A documentação terá licença própria, distinta da licença do código. CC BY 4.0 é a recomendação em avaliação, ainda não aprovada. |
+| Documentação | Aprovada em 16/12/2026 | Creative Commons Attribution 4.0 International (CC BY 4.0), separada da licença do código; arquivo `LICENSE-DOCS` na raiz. Escopo e regras para contribuições descritos no README e CONTRIBUTING. |
 
 ## Preferências e princípios em discussão — não são especificações finais
 
