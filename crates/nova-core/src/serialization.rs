@@ -229,7 +229,8 @@ mod tests {
             max_transactions_per_block: 2,
             max_string_bytes: 32,
             max_cbor_depth: 3,
-            max_collection_items: 10,
+            // Test fixture budget for complete nested transaction and block CBOR.
+            max_collection_items: 100,
         }
     }
 
@@ -453,7 +454,9 @@ mod tests {
         let mut limits = test_limits(100);
         limits.max_collection_items = 2;
 
-        assert!(validate_deterministic_cbor_with_limits(&bytes, &limits).is_err());
+        let result = validate_deterministic_cbor_with_limits(&bytes, &limits);
+
+        assert!(result.is_err());
     }
 
     #[test]

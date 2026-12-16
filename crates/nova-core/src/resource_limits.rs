@@ -15,6 +15,9 @@ pub struct ResourceLimits {
     pub max_transactions_per_block: usize,
     pub max_string_bytes: usize,
     pub max_cbor_depth: usize,
+
+    /// Maximum aggregate number of array elements and map entries
+    /// (map keys plus values) across the entire CBOR document.
     pub max_collection_items: usize,
 }
 
@@ -40,15 +43,16 @@ impl ResourceLimits {
         Ok(())
     }
 
-    /// Validate CBOR nesting depth, collection sizes and payload sizes.
+    /// Validate CBOR nesting depth, aggregate collection items and payload sizes.
     ///
     /// This structural scan runs before CBOR decoding.
     pub fn validate_cbor_structure(&self, bytes: &[u8]) -> Result<(), ResourceLimitError> {
         self.validate_cbor_size(bytes)?;
 
         let mut position = 0;
+        let mut items_seen = 0u64;
 
-        scan_item(bytes, &mut position, 0, self)?;
+        scan_item(bytes, &mut position, 0, &mut items_seen, self)?;
 
         if position != bytes.len() {
             return Err(ResourceLimitError::InvalidCborStructure);
@@ -185,7 +189,7 @@ fn validate_depth(depth: usize, limits: &ResourceLimits) -> Result<(), ResourceL
     Ok(())
 }
 
-/// Check a CBOR collection size without potentially truncating usize.
+/// Check an individual CBOR collection size.
 fn validate_collection_size(count: u64, limits: &ResourceLimits) -> Result<(), ResourceLimitError> {
     if let Ok(maximum_as_u64) = u64::try_from(limits.max_collection_items) {
         if count > maximum_as_u64 {
@@ -199,11 +203,50 @@ fn validate_collection_size(count: u64, limits: &ResourceLimits) -> Result<(), R
     Ok(())
 }
 
-/// Scan one CBOR item and enforce nesting and collection limits.
+/// Add collection entries to the document-wide resource budget.
+///
+/// Arrays contribute one item per element.
+/// Maps contribute two items per pair: one key and one value.
+fn account_collection_items(
+    count: u64,
+    multiplier: u64,
+    items_seen: &mut u64,
+    limits: &ResourceLimits,
+) -> Result<(), ResourceLimitError> {
+    let added = count
+        .checked_mul(multiplier)
+        .ok_or(ResourceLimitError::CollectionTooLarge {
+            actual: u64::MAX,
+            maximum: limits.max_collection_items,
+        })?;
+
+    let total = items_seen
+        .checked_add(added)
+        .ok_or(ResourceLimitError::CollectionTooLarge {
+            actual: u64::MAX,
+            maximum: limits.max_collection_items,
+        })?;
+
+    if let Ok(maximum_as_u64) = u64::try_from(limits.max_collection_items) {
+        if total > maximum_as_u64 {
+            return Err(ResourceLimitError::CollectionTooLarge {
+                actual: total,
+                maximum: limits.max_collection_items,
+            });
+        }
+    }
+
+    *items_seen = total;
+
+    Ok(())
+}
+
+/// Scan one CBOR item and enforce nesting and aggregate collection limits.
 fn scan_item(
     bytes: &[u8],
     position: &mut usize,
     depth: usize,
+    items_seen: &mut u64,
     limits: &ResourceLimits,
 ) -> Result<(), ResourceLimitError> {
     let initial = *bytes
@@ -236,6 +279,8 @@ fn scan_item(
 
             validate_collection_size(count, limits)?;
 
+            account_collection_items(count, 1, items_seen, limits)?;
+
             let next_depth = depth
                 .checked_add(1)
                 .ok_or(ResourceLimitError::InvalidCborStructure)?;
@@ -243,7 +288,7 @@ fn scan_item(
             validate_depth(next_depth, limits)?;
 
             for _ in 0..count {
-                scan_item(bytes, position, next_depth, limits)?;
+                scan_item(bytes, position, next_depth, items_seen, limits)?;
             }
         }
 
@@ -253,6 +298,8 @@ fn scan_item(
 
             validate_collection_size(count, limits)?;
 
+            account_collection_items(count, 2, items_seen, limits)?;
+
             let next_depth = depth
                 .checked_add(1)
                 .ok_or(ResourceLimitError::InvalidCborStructure)?;
@@ -260,8 +307,8 @@ fn scan_item(
             validate_depth(next_depth, limits)?;
 
             for _ in 0..count {
-                scan_item(bytes, position, next_depth, limits)?;
-                scan_item(bytes, position, next_depth, limits)?;
+                scan_item(bytes, position, next_depth, items_seen, limits)?;
+                scan_item(bytes, position, next_depth, items_seen, limits)?;
             }
         }
 
@@ -275,7 +322,7 @@ fn scan_item(
 
             validate_depth(next_depth, limits)?;
 
-            scan_item(bytes, position, next_depth, limits)?;
+            scan_item(bytes, position, next_depth, items_seen, limits)?;
         }
 
         // Simple values.
@@ -389,8 +436,13 @@ mod tests {
     fn rejects_cbor_above_depth_limit() {
         let bytes = [0x81, 0x81, 0x81, 0x81, 0x01];
 
+        let mut limits = test_limits();
+
+        // Keep the collection budget from masking the depth violation.
+        limits.max_collection_items = 10;
+
         assert!(matches!(
-            test_limits().validate_cbor_structure(&bytes),
+            limits.validate_cbor_structure(&bytes),
             Err(ResourceLimitError::CborTooDeep { .. })
         ));
     }
@@ -409,6 +461,56 @@ mod tests {
         assert!(matches!(
             test_limits().validate_cbor_structure(&bytes),
             Err(ResourceLimitError::CollectionTooLarge { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_nested_collections_above_aggregate_limit() {
+        // Outer array: 2 elements.
+        // First inner array: 1 element.
+        // The aggregate reaches 3 and exceeds the configured limit of 2.
+        let bytes = [0x82, 0x81, 0x01, 0x81, 0x02];
+
+        assert!(matches!(
+            test_limits().validate_cbor_structure(&bytes),
+            Err(ResourceLimitError::CollectionTooLarge {
+                actual: 3,
+                maximum: 2
+            })
+        ));
+    }
+
+    #[test]
+    fn accepts_nested_collections_at_aggregate_limit() {
+        let bytes = [0x82, 0x81, 0x01, 0x81, 0x02];
+
+        let mut limits = test_limits();
+        limits.max_collection_items = 4;
+
+        assert!(limits.validate_cbor_structure(&bytes).is_ok());
+    }
+
+    #[test]
+    fn map_counts_keys_and_values_toward_aggregate_limit() {
+        // One map pair contributes two items: key and value.
+        let bytes = [0xa1, 0x01, 0x02];
+
+        assert!(test_limits().validate_cbor_structure(&bytes).is_ok());
+    }
+
+    #[test]
+    fn rejects_nested_collection_inside_map_when_aggregate_exceeds_limit() {
+        // Map: one key + one value = 2 items.
+        // Value is an array with one element = 1 additional item.
+        // Aggregate: 3.
+        let bytes = [0xa1, 0x01, 0x81, 0x02];
+
+        assert!(matches!(
+            test_limits().validate_cbor_structure(&bytes),
+            Err(ResourceLimitError::CollectionTooLarge {
+                actual: 3,
+                maximum: 2
+            })
         ));
     }
 
