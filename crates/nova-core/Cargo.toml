@@ -12,3 +12,7 @@ path = "src/lib.rs"
 [dependencies]
 cbor2 = "1.2.1"
 serde = { version = "1", features = ["derive"] }
+
+# Experimental cryptographic hashing candidates
+sha2 = "0.10"
+blake3 = "1"

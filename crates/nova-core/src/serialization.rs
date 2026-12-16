@@ -7,6 +7,8 @@
 
 use serde::Serialize;
 
+use crate::hashing::{hash_bytes, Hash256, HashAlgorithm};
+use crate::resource_limits::ResourceLimits;
 use crate::{Block, Transaction};
 
 const SCHEMA_VERSION: u64 = 1;
@@ -14,26 +16,42 @@ const SCHEMA_VERSION: u64 = 1;
 /// Validate that input is exactly one deterministic CBOR item.
 ///
 /// Rejects malformed data, trailing bytes, duplicate map keys,
-/// and non-deterministic representations.
+/// floating-point values, and non-deterministic representations.
+///
+/// This function does not enforce resource limits.
+/// For bounded validation, use `validate_deterministic_cbor_with_limits`.
 pub fn validate_deterministic_cbor(bytes: &[u8]) -> Result<(), String> {
-    // Validate that the input contains exactly one well-formed CBOR item.
     cbor2::validate_slice(bytes).map_err(|error| error.to_string())?;
 
-    // Decode while preserving the CBOR structure.
     let mut value: cbor2::Value = cbor2::from_slice(bytes).map_err(|error| error.to_string())?;
 
-    // Canonicalize and validate map keys.
     value.canonicalize().map_err(|error| error.to_string())?;
 
-    // Re-encode using deterministic CBOR.
     let canonical = cbor2::to_canonical_vec(&value).map_err(|error| error.to_string())?;
 
-    // Reject representations that differ from deterministic encoding.
     if canonical != bytes {
         return Err("CBOR input is not in deterministic form".to_owned());
     }
 
     Ok(())
+}
+
+/// Validate deterministic CBOR while enforcing configured resource limits.
+///
+/// Size and structural checks happen before CBOR decoding.
+pub fn validate_deterministic_cbor_with_limits(
+    bytes: &[u8],
+    limits: &ResourceLimits,
+) -> Result<(), String> {
+    limits
+        .validate_cbor_size(bytes)
+        .map_err(|error| format!("{error:?}"))?;
+
+    limits
+        .validate_cbor_structure(bytes)
+        .map_err(|error| format!("{error:?}"))?;
+
+    validate_deterministic_cbor(bytes)
 }
 
 /// Encode a transaction using the experimental NOVA deterministic-CBOR profile.
@@ -74,6 +92,33 @@ pub fn encode_block(block: &Block) -> Result<Vec<u8>, String> {
     cbor2::to_canonical_vec(&wire).map_err(|error| error.to_string())
 }
 
+/// Experimentally hash the deterministic CBOR representation of a transaction.
+///
+/// This hashes the encoded CBOR bytes directly.
+/// It does not yet define an official NOVA transaction identifier.
+pub fn hash_transaction_cbor(
+    transaction: &Transaction,
+    algorithm: HashAlgorithm,
+) -> Result<Hash256, String> {
+    let bytes = encode_transaction(transaction)?;
+
+    validate_deterministic_cbor(&bytes)?;
+
+    Ok(hash_bytes(algorithm, &bytes))
+}
+
+/// Experimentally hash the deterministic CBOR representation of a block.
+///
+/// This hashes the encoded CBOR bytes directly.
+/// It does not yet define an official NOVA block identifier.
+pub fn hash_block_cbor(block: &Block, algorithm: HashAlgorithm) -> Result<Hash256, String> {
+    let bytes = encode_block(block)?;
+
+    validate_deterministic_cbor(&bytes)?;
+
+    Ok(hash_bytes(algorithm, &bytes))
+}
+
 #[derive(Serialize)]
 struct TransactionWire<'a> {
     schema_version: u64,
@@ -95,6 +140,8 @@ struct BlockWire<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hashing::{blake3_hash, sha256};
+    use crate::resource_limits::ResourceLimitError;
     use crate::{BlockHeader, Transaction};
 
     fn sample_transaction() -> Transaction {
@@ -103,6 +150,27 @@ mod tests {
             recipient: "nova1recipient".into(),
             amount: 100,
             nonce: 7,
+        }
+    }
+
+    fn sample_block() -> Block {
+        Block {
+            header: BlockHeader {
+                height: 0,
+                previous_block_id: None,
+                timestamp_unix_seconds: 1,
+            },
+            transactions: vec![sample_transaction()],
+        }
+    }
+
+    fn test_limits(max_cbor_bytes: usize) -> ResourceLimits {
+        ResourceLimits {
+            max_cbor_bytes,
+            max_transactions_per_block: 2,
+            max_string_bytes: 20,
+            max_cbor_depth: 3,
+            max_collection_items: 2,
         }
     }
 
@@ -130,15 +198,7 @@ mod tests {
 
     #[test]
     fn block_encoding_is_repeatable_and_valid_cbor() {
-        let block = Block {
-            header: BlockHeader {
-                height: 0,
-                previous_block_id: None,
-                timestamp_unix_seconds: 1,
-            },
-            transactions: vec![sample_transaction()],
-        };
-
+        let block = sample_block();
         let bytes = encode_block(&block).unwrap();
 
         assert_eq!(bytes, encode_block(&block).unwrap());
@@ -174,15 +234,7 @@ mod tests {
 
     #[test]
     fn block_matches_fixed_deterministic_cbor_vector() {
-        let block = Block {
-            header: BlockHeader {
-                height: 0,
-                previous_block_id: None,
-                timestamp_unix_seconds: 1,
-            },
-            transactions: vec![sample_transaction()],
-        };
-
+        let block = sample_block();
         let bytes = encode_block(&block).unwrap();
 
         let actual = bytes
@@ -227,8 +279,6 @@ mod tests {
 
         assert!(cbor2::validate_slice(&bytes).is_ok());
     }
-
-    // Deterministic CBOR validation tests.
 
     #[test]
     fn deterministic_cbor_accepts_canonical_item() {
@@ -281,17 +331,178 @@ mod tests {
 
     #[test]
     fn encoded_block_passes_deterministic_validation() {
-        let block = Block {
-            header: BlockHeader {
-                height: 0,
-                previous_block_id: None,
-                timestamp_unix_seconds: 1,
-            },
-            transactions: vec![sample_transaction()],
-        };
-
+        let block = sample_block();
         let bytes = encode_block(&block).unwrap();
 
         assert!(validate_deterministic_cbor(&bytes).is_ok());
+    }
+
+    #[test]
+    fn limited_validation_accepts_input_within_size_limit() {
+        let bytes = [0x01];
+        let limits = test_limits(1);
+
+        assert!(validate_deterministic_cbor_with_limits(&bytes, &limits).is_ok());
+    }
+
+    #[test]
+    fn limited_validation_accepts_input_at_exact_size_limit() {
+        let bytes = [0x01];
+        let limits = test_limits(bytes.len());
+
+        assert!(validate_deterministic_cbor_with_limits(&bytes, &limits).is_ok());
+    }
+
+    #[test]
+    fn limited_validation_rejects_input_above_size_limit() {
+        let bytes = [0x01, 0x02];
+        let limits = test_limits(1);
+
+        let result = validate_deterministic_cbor_with_limits(&bytes, &limits);
+
+        assert_eq!(
+            result,
+            Err(format!(
+                "{:?}",
+                ResourceLimitError::CborTooLarge {
+                    actual: 2,
+                    maximum: 1,
+                }
+            ))
+        );
+    }
+
+    #[test]
+    fn limited_validation_still_rejects_non_deterministic_cbor() {
+        let bytes = [0x18, 0x01];
+        let limits = test_limits(10);
+
+        assert!(validate_deterministic_cbor_with_limits(&bytes, &limits).is_err());
+    }
+
+    #[test]
+    fn limited_validation_rejects_excessive_depth() {
+        let bytes = [0x81, 0x81, 0x81, 0x81, 0x01];
+        let limits = test_limits(100);
+
+        assert!(validate_deterministic_cbor_with_limits(&bytes, &limits).is_err());
+    }
+
+    #[test]
+    fn limited_validation_rejects_excessive_collection_size() {
+        let bytes = [0x83, 0x01, 0x02, 0x03];
+        let limits = test_limits(100);
+
+        assert!(validate_deterministic_cbor_with_limits(&bytes, &limits).is_err());
+    }
+
+    #[test]
+    fn limited_validation_accepts_collection_at_limit() {
+        let bytes = [0x82, 0x01, 0x02];
+        let limits = test_limits(100);
+
+        assert!(validate_deterministic_cbor_with_limits(&bytes, &limits).is_ok());
+    }
+
+    #[test]
+    fn limited_validation_rejects_floating_point_values() {
+        let bytes = [0xfa, 0x3f, 0x80, 0x00, 0x00];
+        let limits = test_limits(100);
+
+        assert!(validate_deterministic_cbor_with_limits(&bytes, &limits).is_err());
+    }
+
+    // ---------------------------------------------------------
+    // EXPERIMENTAL CBOR + HASHING INTEGRATION
+    // ---------------------------------------------------------
+
+    #[test]
+    fn transaction_sha256_matches_hash_of_encoded_cbor() {
+        let tx = sample_transaction();
+        let bytes = encode_transaction(&tx).unwrap();
+
+        let integrated_hash = hash_transaction_cbor(&tx, HashAlgorithm::Sha256).unwrap();
+
+        assert_eq!(integrated_hash, sha256(&bytes));
+    }
+
+    #[test]
+    fn transaction_blake3_matches_hash_of_encoded_cbor() {
+        let tx = sample_transaction();
+        let bytes = encode_transaction(&tx).unwrap();
+
+        let integrated_hash = hash_transaction_cbor(&tx, HashAlgorithm::Blake3).unwrap();
+
+        assert_eq!(integrated_hash, blake3_hash(&bytes));
+    }
+
+    #[test]
+    fn block_sha256_matches_hash_of_encoded_cbor() {
+        let block = sample_block();
+        let bytes = encode_block(&block).unwrap();
+
+        let integrated_hash = hash_block_cbor(&block, HashAlgorithm::Sha256).unwrap();
+
+        assert_eq!(integrated_hash, sha256(&bytes));
+    }
+
+    #[test]
+    fn block_blake3_matches_hash_of_encoded_cbor() {
+        let block = sample_block();
+        let bytes = encode_block(&block).unwrap();
+
+        let integrated_hash = hash_block_cbor(&block, HashAlgorithm::Blake3).unwrap();
+
+        assert_eq!(integrated_hash, blake3_hash(&bytes));
+    }
+
+    #[test]
+    fn transaction_hash_changes_when_transaction_changes() {
+        let tx = sample_transaction();
+
+        let original = hash_transaction_cbor(&tx, HashAlgorithm::Sha256).unwrap();
+
+        let mut changed = tx;
+        changed.amount += 1;
+
+        let modified = hash_transaction_cbor(&changed, HashAlgorithm::Sha256).unwrap();
+
+        assert_ne!(original, modified);
+    }
+
+    #[test]
+    fn block_hash_changes_when_block_changes() {
+        let block = sample_block();
+
+        let original = hash_block_cbor(&block, HashAlgorithm::Blake3).unwrap();
+
+        let mut changed = block;
+        changed.header.timestamp_unix_seconds += 1;
+
+        let modified = hash_block_cbor(&changed, HashAlgorithm::Blake3).unwrap();
+
+        assert_ne!(original, modified);
+    }
+
+    #[test]
+    fn transaction_hash_is_repeatable() {
+        let tx = sample_transaction();
+
+        let first = hash_transaction_cbor(&tx, HashAlgorithm::Sha256).unwrap();
+
+        let second = hash_transaction_cbor(&tx, HashAlgorithm::Sha256).unwrap();
+
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn block_hash_is_repeatable() {
+        let block = sample_block();
+
+        let first = hash_block_cbor(&block, HashAlgorithm::Blake3).unwrap();
+
+        let second = hash_block_cbor(&block, HashAlgorithm::Blake3).unwrap();
+
+        assert_eq!(first, second);
     }
 }

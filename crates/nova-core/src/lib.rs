@@ -1,8 +1,13 @@
 //! Experimental foundational types for NOVA.
 //!
-//! This crate intentionally does not implement cryptography, signatures,
-//! balances, networking, mining, staking, or consensus.
+//! This crate intentionally does not implement signatures, balances,
+//! networking, mining, staking, or consensus.
+//!
+//! Cryptographic hashing is experimental and not yet part of a
+//! finalized NOVA protocol specification.
 
+pub mod hashing;
+pub mod resource_limits;
 pub mod serialization;
 
 use std::fmt;
@@ -62,6 +67,7 @@ impl Block {
         for transaction in &self.transactions {
             transaction.validate_structure()?;
         }
+
         Ok(())
     }
 }
@@ -88,6 +94,7 @@ impl fmt::Display for ValidationError {
             Self::MissingParent => "non-genesis block must reference a parent",
             Self::EmptyParentId => "parent block reference cannot be empty",
         };
+
         f.write_str(message)
     }
 }
@@ -116,6 +123,7 @@ mod tests {
     fn rejects_zero_amount() {
         let mut tx = valid_transaction();
         tx.amount = 0;
+
         assert_eq!(tx.validate_structure(), Err(ValidationError::ZeroAmount));
     }
 
@@ -123,6 +131,7 @@ mod tests {
     fn rejects_self_transfer() {
         let mut tx = valid_transaction();
         tx.recipient = tx.sender.clone();
+
         assert_eq!(tx.validate_structure(), Err(ValidationError::SelfTransfer));
     }
 
@@ -136,6 +145,7 @@ mod tests {
             },
             transactions: vec![],
         };
+
         assert!(block.validate_structure().is_ok());
     }
 
@@ -149,6 +159,7 @@ mod tests {
             },
             transactions: vec![],
         };
+
         assert_eq!(
             block.validate_structure(),
             Err(ValidationError::MissingParent)
