@@ -8,3 +8,7 @@ description = "Experimental foundational data structures for the NOVA protocol"
 [lib]
 name = "nova_core"
 path = "src/lib.rs"
+
+[dependencies]
+cbor2 = "1.2.1"
+serde = { version = "1", features = ["derive"] }
