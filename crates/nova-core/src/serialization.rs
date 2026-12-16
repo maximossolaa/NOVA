@@ -121,6 +121,62 @@ pub fn hash_block_cbor(block: &Block, algorithm: HashAlgorithm) -> Result<Hash25
     hash_bytes_with_domain(algorithm, HashDomain::Block, &bytes)
 }
 
+/// Hash a transaction after validating its structure and configured limits.
+///
+/// Object-level limits are checked before serialization.
+/// Encoded CBOR size and structure are checked before hashing.
+///
+/// Note: the CBOR encoder currently allocates its output before the final
+/// encoded-size check. This is an incremental safeguard, not a strict
+/// allocation-bounded encoder.
+pub fn hash_transaction_cbor_with_limits(
+    transaction: &Transaction,
+    algorithm: HashAlgorithm,
+    limits: &ResourceLimits,
+) -> Result<Hash256, String> {
+    limits
+        .validate_transaction(transaction)
+        .map_err(|error| format!("{error:?}"))?;
+
+    transaction
+        .validate_structure()
+        .map_err(|error| error.to_string())?;
+
+    let bytes = encode_transaction(transaction)?;
+
+    validate_deterministic_cbor_with_limits(&bytes, limits)?;
+
+    hash_bytes_with_domain(algorithm, HashDomain::Transaction, &bytes)
+}
+
+/// Hash a block after validating its structure and configured limits.
+///
+/// Transaction count and string limits are checked before serialization.
+/// Encoded CBOR size and structure are checked before hashing.
+///
+/// Note: the CBOR encoder currently allocates its output before the final
+/// encoded-size check. This is an incremental safeguard, not a strict
+/// allocation-bounded encoder.
+pub fn hash_block_cbor_with_limits(
+    block: &Block,
+    algorithm: HashAlgorithm,
+    limits: &ResourceLimits,
+) -> Result<Hash256, String> {
+    limits
+        .validate_block(block)
+        .map_err(|error| format!("{error:?}"))?;
+
+    block
+        .validate_structure()
+        .map_err(|error| error.to_string())?;
+
+    let bytes = encode_block(block)?;
+
+    validate_deterministic_cbor_with_limits(&bytes, limits)?;
+
+    hash_bytes_with_domain(algorithm, HashDomain::Block, &bytes)
+}
+
 #[derive(Serialize)]
 struct TransactionWire<'a> {
     schema_version: u64,
@@ -144,7 +200,6 @@ mod tests {
     use super::*;
 
     use crate::hashing::{blake3_hash, hash_bytes_with_domain, sha256};
-
     use crate::resource_limits::ResourceLimitError;
     use crate::{BlockHeader, Transaction};
 
@@ -172,9 +227,9 @@ mod tests {
         ResourceLimits {
             max_cbor_bytes,
             max_transactions_per_block: 2,
-            max_string_bytes: 20,
+            max_string_bytes: 32,
             max_cbor_depth: 3,
-            max_collection_items: 2,
+            max_collection_items: 10,
         }
     }
 
@@ -395,7 +450,8 @@ mod tests {
     #[test]
     fn limited_validation_rejects_excessive_collection_size() {
         let bytes = [0x83, 0x01, 0x02, 0x03];
-        let limits = test_limits(100);
+        let mut limits = test_limits(100);
+        limits.max_collection_items = 2;
 
         assert!(validate_deterministic_cbor_with_limits(&bytes, &limits).is_err());
     }
@@ -558,5 +614,125 @@ mod tests {
         let raw_hash = blake3_hash(&bytes);
 
         assert_ne!(domain_hash, raw_hash);
+    }
+
+    // ---------------------------------------------------------
+    // EXPERIMENTAL RESOURCE-LIMITED HASHING
+    // ---------------------------------------------------------
+
+    #[test]
+    fn limited_transaction_hash_accepts_valid_transaction() {
+        let tx = sample_transaction();
+        let limits = test_limits(1_000);
+
+        let result = hash_transaction_cbor_with_limits(&tx, HashAlgorithm::Sha256, &limits);
+
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn limited_transaction_hash_rejects_oversized_sender() {
+        let mut tx = sample_transaction();
+        tx.sender = "a".repeat(33);
+
+        let limits = test_limits(1_000);
+
+        let result = hash_transaction_cbor_with_limits(&tx, HashAlgorithm::Sha256, &limits);
+
+        assert!(result.unwrap_err().contains("StringTooLarge"));
+    }
+
+    #[test]
+    fn limited_transaction_hash_rejects_invalid_structure() {
+        let mut tx = sample_transaction();
+        tx.amount = 0;
+
+        let limits = test_limits(1_000);
+
+        let result = hash_transaction_cbor_with_limits(&tx, HashAlgorithm::Sha256, &limits);
+
+        assert!(result.unwrap_err().contains("amount"));
+    }
+
+    #[test]
+    fn limited_transaction_hash_rejects_encoded_cbor_above_limit() {
+        let tx = sample_transaction();
+        let limits = test_limits(1);
+
+        let result = hash_transaction_cbor_with_limits(&tx, HashAlgorithm::Sha256, &limits);
+
+        assert!(result.unwrap_err().contains("CborTooLarge"));
+    }
+
+    #[test]
+    fn limited_block_hash_accepts_valid_block() {
+        let block = sample_block();
+        let limits = test_limits(1_000);
+
+        let result = hash_block_cbor_with_limits(&block, HashAlgorithm::Blake3, &limits);
+
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn limited_block_hash_rejects_too_many_transactions() {
+        let mut block = sample_block();
+        block.transactions.push(sample_transaction());
+        block.transactions.push(sample_transaction());
+
+        let limits = test_limits(10_000);
+
+        let result = hash_block_cbor_with_limits(&block, HashAlgorithm::Blake3, &limits);
+
+        assert!(result.unwrap_err().contains("TooManyTransactions"));
+    }
+
+    #[test]
+    fn limited_block_hash_rejects_oversized_parent_reference() {
+        let mut block = sample_block();
+        block.header.height = 1;
+        block.header.previous_block_id = Some("p".repeat(33));
+
+        let limits = test_limits(10_000);
+
+        let result = hash_block_cbor_with_limits(&block, HashAlgorithm::Blake3, &limits);
+
+        assert!(result.unwrap_err().contains("StringTooLarge"));
+    }
+
+    #[test]
+    fn limited_block_hash_rejects_invalid_structure() {
+        let mut block = sample_block();
+        block.header.height = 1;
+        block.header.previous_block_id = None;
+
+        let limits = test_limits(10_000);
+
+        let result = hash_block_cbor_with_limits(&block, HashAlgorithm::Blake3, &limits);
+
+        assert!(result.unwrap_err().contains("parent"));
+    }
+
+    #[test]
+    fn limited_block_hash_rejects_encoded_cbor_above_limit() {
+        let block = sample_block();
+        let limits = test_limits(1);
+
+        let result = hash_block_cbor_with_limits(&block, HashAlgorithm::Blake3, &limits);
+
+        assert!(result.unwrap_err().contains("CborTooLarge"));
+    }
+
+    #[test]
+    fn limited_hash_matches_unlimited_hash_with_same_parameters() {
+        let tx = sample_transaction();
+        let limits = test_limits(1_000);
+
+        let normal = hash_transaction_cbor(&tx, HashAlgorithm::Sha256).unwrap();
+
+        let limited =
+            hash_transaction_cbor_with_limits(&tx, HashAlgorithm::Sha256, &limits).unwrap();
+
+        assert_eq!(normal, limited);
     }
 }
