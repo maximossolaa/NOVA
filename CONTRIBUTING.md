@@ -2,9 +2,11 @@
 
 A participação é aberta a pessoas interessadas em pesquisa, engenharia, segurança, economia de protocolos, documentação, testes e aplicações.
 
+A NOVA adota como direção de governança um **modelo híbrido**: mantenedores técnicos avaliam a qualidade e a segurança das contribuições; mudanças relevantes nas regras do protocolo passam também por um processo público de proposta e deliberação comunitária. Os detalhes vinculantes desse processo ainda serão desenvolvidos.
+
 ## Antes de enviar uma contribuição
 
-1. Leia o `README.md` e `docs/DECISIONS.md`.
+1. Leia o `README.md`, `docs/DECISIONS.md` e `docs/GOVERNANCE-DRAFT.md`.
 2. Verifique se a ideia já está sendo discutida.
 3. Explique o problema antes de propor uma solução.
 4. Identifique benefícios, custos, riscos, pressupostos e alternativas.
@@ -19,16 +21,24 @@ A participação é aberta a pessoas interessadas em pesquisa, engenharia, segur
 - Documentação e tradução.
 - Testes e protótipos que não movimentem fundos reais.
 
-## Processo inicial proposto (rascunho)
+## Fluxo de contribuição
 
-1. Abrir uma discussão ou issue com contexto e problema.
-2. Receber perguntas e críticas públicas.
-3. Quando a proposta afetar arquitetura ou regras, preparar um documento de proposta técnica (NIP — NOVA Improvement Proposal).
-4. Revisar impactos de segurança, descentralização, economia, privacidade e operação.
-5. Registrar o resultado como: aceita para protótipo, aceita para especificação, rejeitada ou adiada.
-6. Só chamar algo de implementado após revisão, testes e integração verificável.
+1. **Issue ou discussão:** descreva o problema, a motivação e o resultado pretendido.
+2. **Proposta:** para mudanças relevantes, abra uma NOVA Improvement Proposal (NIP), conforme o processo em `docs/GOVERNANCE-DRAFT.md`.
+3. **Pull Request:** envie a alteração em uma branch própria e explique o que mudou, por quê, como foi testado e quais riscos permanecem.
+4. **Revisão técnica:** mantenedores e revisores verificam qualidade, segurança, testes, documentação e compatibilidade com decisões registradas.
+5. **Deliberação comunitária:** mudanças que alterem regras, incentivos, segurança, economia ou compatibilidade do protocolo devem passar pelo processo público de NIP. Uma aprovação de revisão de código, sozinha, não aprova uma mudança de protocolo.
+6. **Integração e acompanhamento:** o resultado, as justificativas, os testes e eventuais objeções devem permanecer públicos.
 
-Este processo é um rascunho para discussão. Ainda não é um mecanismo de governança vinculante nem define quem terá autoridade final em uma futura rede.
+Resultados possíveis: aceita para pesquisa, aceita para protótipo, aceita para especificação, aceita para implementação, rejeitada ou adiada. A aceitação de uma etapa não significa aprovação automática das etapas seguintes.
+
+## Autoridade e limites
+
+- Mantenedores técnicos podem solicitar alterações, rejeitar contribuições que não atendam aos critérios publicados e integrar mudanças dentro do escopo técnico delegado.
+- Mantenedores não podem, apenas por sua função, alterar unilateralmente regras de consenso, emissão, validação, incentivos ou outras regras centrais do protocolo.
+- Mudanças relevantes no protocolo exigem proposta pública, revisão técnica e deliberação comunitária.
+- O fundador inicial participa como contribuinte e pode apresentar argumentos, mas não possui veto permanente nem autorização exclusiva prevista neste processo.
+- A governança final da rede, os quóruns, os critérios de participação e os mecanismos contra captura ainda não estão definidos. Este documento não afirma que a rede já seja descentralizada.
 
 ## Regras de qualidade
 
@@ -38,7 +48,16 @@ Este processo é um rascunho para discussão. Ainda não é um mecanismo de gove
 - Não publique dados pessoais, segredos, chaves privadas ou vulnerabilidades exploráveis em detalhes antes de coordenar divulgação responsável.
 - Não envie código que prometa segurança sem testes e revisão.
 
+## Declaração de origem da contribuição (DCO)
+
+A NOVA adotará o Developer Certificate of Origin (DCO) como mecanismo inicial de confirmação de autoria e direito de submissão, em vez de exigir a transferência de direitos autorais ao fundador.
+
+Ao enviar commits, inclua uma linha de assinatura DCO usando `git commit -s`. O formato é:
+
+`Signed-off-by: Nome Sobrenome <email>`
+
+A assinatura declara que você tem o direito de enviar a contribuição e aceita que ela seja disponibilizada sob a licença aplicável ao conteúdo. Leia `DCO.md` e o texto oficial do DCO antes de assinar. Não assine em nome de outra pessoa.
 
 ## Licença das contribuições
 
-Ao enviar documentação original para inclusão neste repositório, o colaborador deve ter os direitos necessários e concorda que a contribuição seja disponibilizada sob CC BY 4.0, conforme `LICENSE-DOCS`. Contribuições de código-fonte seguem Apache License 2.0, conforme `LICENSE`. O colaborador mantém os direitos autorais que possui sobre sua contribuição; a licença concede ao público os direitos descritos na licença aplicável. Material de terceiros deve ser identificado e só pode ser incluído quando houver autorização e atribuição adequadas.
+Contribuições originais de código-fonte seguem Apache License 2.0, conforme `LICENSE`. Contribuições originais de documentação seguem CC BY 4.0, conforme `LICENSE-DOCS`. O colaborador mantém os direitos autorais que possui sobre sua contribuição; a licença concede ao público os direitos descritos na licença aplicável. Material de terceiros deve ser identificado e só pode ser incluído quando houver autorização e atribuição adequadas.
