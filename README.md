@@ -54,7 +54,7 @@ Consulte [`docs/DECISIONS.md`](docs/DECISIONS.md) para o registro de status e [`
 ## Licenciamento
 
 - **Código-fonte:** licenciado sob a Apache License 2.0. Consulte [`LICENSE`](LICENSE).
-- **Documentação:** terá uma licença própria, separada da licença do código. A licença documental ainda não foi definida; portanto, a Apache 2.0 não deve ser interpretada como autorização geral para reutilizar os textos e materiais de documentação.
+- **Documentação:** licenciada separadamente sob Creative Commons Attribution 4.0 International (CC BY 4.0). Consulte [`LICENSE-DOCS`](LICENSE-DOCS).
 
 ## Como colaborar
 
