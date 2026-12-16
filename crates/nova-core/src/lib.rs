@@ -3,6 +3,8 @@
 //! This crate intentionally does not implement cryptography, signatures,
 //! balances, networking, mining, staking, or consensus.
 
+pub mod serialization;
+
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
