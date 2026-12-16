@@ -1,0 +1,21 @@
+NOVA — Documentation License
+
+Unless a document or a portion of a document states otherwise, the written documentation in this repository is licensed under the Creative Commons Attribution 4.0 International (CC BY 4.0) license.
+
+Scope:
+- README.md
+- CONTRIBUTING.md
+- Files in the docs/ directory
+- Other written documentation in this repository that expressly refers to this notice
+
+License text and official deed:
+https://creativecommons.org/licenses/by/4.0/
+
+Legal code:
+https://creativecommons.org/licenses/by/4.0/legalcode
+
+You may share and adapt the covered material, including for commercial purposes, provided you comply with the attribution and other conditions of CC BY 4.0. When redistributing material, retain supplied creator and copyright notices, identify changes, and link to the license where reasonably practicable.
+
+Third-party material, trademarks, logos, code, and content expressly marked with a different license or rights notice are not included in this grant. Contributors retain copyright in their own contributions and are responsible for ensuring they have the rights needed to submit material under CC BY 4.0.
+
+This documentation license is separate from the Apache License 2.0 that applies to the NOVA source code. It does not grant rights to NOVA trademarks, patents, or other rights not covered by CC BY 4.0.
