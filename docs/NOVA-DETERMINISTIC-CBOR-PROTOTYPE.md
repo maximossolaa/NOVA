@@ -67,3 +67,7 @@ a5656e6f6e63650766616d6f756e7418646673656e6465726b6e6f76613173656e64657269726563
 ```
 
 This is a regression vector for the current experimental schema, not yet a permanent network compatibility promise.
+
+## Fixed block golden vector
+
+A second fixed vector now covers a genesis block with height 0, no parent, timestamp 1, and one transaction matching the transaction vector above. The unit test compares the complete encoded block byte-for-byte against a fixed hexadecimal sequence. This remains a regression vector for the experimental schema, not a final network compatibility promise.
