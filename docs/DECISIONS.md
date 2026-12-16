@@ -16,6 +16,7 @@ Este documento separa decisões confirmadas de preferências, propostas e pergun
 | Abertura do projeto | Direção escolhida | Nascer público, com código e documentação abertos e participação comunitária desde o início |
 | Fundação | Definida pelo fundador | Um único fundador inicial; isso não implica autoridade permanente de controle |
 | Independência | Princípio conceitual escolhido | A rede deve poder continuar sem depender do fundador |
+| Governança de desenvolvimento | Direção escolhida em 16/12/2026 | Modelo híbrido: mantenedores técnicos revisam qualidade e segurança; mudanças relevantes no protocolo passam por proposta e deliberação comunitária. Regras vinculantes, quóruns e mecanismos de adoção continuam pendentes. |
 
 ## Decisões de licenciamento
 
@@ -48,7 +49,7 @@ Este documento separa decisões confirmadas de preferências, propostas e pergun
 3. Emissão, oferta inicial, cronograma e alocações.
 4. Reserva de desenvolvimento e seus controles.
 5. Staking, delegação, recompensas e penalidades.
-6. Governança de mudanças e processo de emergência.
+6. Governança vinculante de mudanças, NIPs, quóruns e processo de emergência.
 7. Privacidade opcional e modelo de ameaças.
 8. Escalabilidade, desempenho e economia de taxas.
 9. Stack de software e criptografia.
