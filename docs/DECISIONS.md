@@ -18,6 +18,7 @@ Este documento separa decisões confirmadas de preferências, propostas e pergun
 | Independência | Princípio conceitual escolhido | A rede deve poder continuar sem depender do fundador |
 | Governança de desenvolvimento | Direção escolhida em 16/12/2026 | Modelo híbrido: mantenedores técnicos revisam qualidade e segurança; mudanças relevantes no protocolo passam por proposta e deliberação comunitária. Regras vinculantes, quóruns e mecanismos de adoção continuam pendentes. |
 | Participação e validadores | Princípio aprovado em 16/12/2026 | A participação básica na rede deve ser ampla e não depender de riqueza. Atuar como validador exige critérios técnicos e econômicos proporcionais, sem permitir que patrimônio, isoladamente, determine poder ilimitado de consenso. Quantidades, requisitos, seleção e mecanismos anti-concentração continuam pendentes. |
+| Modelo de validadores | Direção aprovada em 16/12/2026 | Modelo C (híbrido): combinar critérios econômicos com critérios técnicos/de desempenho para elegibilidade e participação dos validadores. O modelo não será puramente baseado em patrimônio nem dependerá exclusivamente de reputação subjetiva. Fórmula, pesos, seleção, limites, métricas, requisitos mínimos e consequências por falhas continuam pendentes; esta aprovação define a direção de desenho, não uma especificação pronta para implementação. |
 
 ## Decisões de licenciamento
 
