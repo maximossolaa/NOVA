@@ -17,6 +17,7 @@ Este documento separa decisões confirmadas de preferências, propostas e pergun
 | Fundação | Definida pelo fundador | Um único fundador inicial; isso não implica autoridade permanente de controle |
 | Independência | Princípio conceitual escolhido | A rede deve poder continuar sem depender do fundador |
 | Governança de desenvolvimento | Direção escolhida em 16/12/2026 | Modelo híbrido: mantenedores técnicos revisam qualidade e segurança; mudanças relevantes no protocolo passam por proposta e deliberação comunitária. Regras vinculantes, quóruns e mecanismos de adoção continuam pendentes. |
+| Participação e validadores | Princípio aprovado em 16/12/2026 | A participação básica na rede deve ser ampla e não depender de riqueza. Atuar como validador exige critérios técnicos e econômicos proporcionais, sem permitir que patrimônio, isoladamente, determine poder ilimitado de consenso. Quantidades, requisitos, seleção e mecanismos anti-concentração continuam pendentes. |
 
 ## Decisões de licenciamento
 
@@ -44,7 +45,7 @@ Este documento separa decisões confirmadas de preferências, propostas e pergun
 
 ## Pendências principais
 
-1. Barreira e elegibilidade de validadores.
+1. Desenho adaptativo da elegibilidade e seleção de validadores, incluindo requisitos técnicos e econômicos.
 2. Consenso híbrido concreto e finalidade.
 3. Emissão, oferta inicial, cronograma e alocações.
 4. Reserva de desenvolvimento e seus controles.
