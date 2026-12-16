@@ -24,7 +24,7 @@ A NOVA adota como direção de governança um **modelo híbrido**: mantenedores 
 ## Fluxo de contribuição
 
 1. **Issue ou discussão:** descreva o problema, a motivação e o resultado pretendido.
-2. **Proposta:** para mudanças relevantes, abra uma NOVA Improvement Proposal (NIP), conforme o processo em `docs/GOVERNANCE-DRAFT.md`.
+2. **Proposta:** para mudanças relevantes, abra uma NOVA Improvement Proposal (NIP) usando o [modelo de NIP](docs/NIP-TEMPLATE.md) e siga o processo em `docs/GOVERNANCE-DRAFT.md`.
 3. **Pull Request:** envie a alteração em uma branch própria e explique o que mudou, por quê, como foi testado e quais riscos permanecem.
 4. **Revisão técnica:** mantenedores e revisores verificam qualidade, segurança, testes, documentação e compatibilidade com decisões registradas.
 5. **Deliberação comunitária:** mudanças que alterem regras, incentivos, segurança, economia ou compatibilidade do protocolo devem passar pelo processo público de NIP. Uma aprovação de revisão de código, sozinha, não aprova uma mudança de protocolo.
