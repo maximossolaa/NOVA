@@ -7,7 +7,7 @@
 
 use serde::Serialize;
 
-use crate::hashing::{hash_bytes, Hash256, HashAlgorithm};
+use crate::hashing::{hash_bytes_with_domain, Hash256, HashAlgorithm, HashDomain};
 use crate::resource_limits::ResourceLimits;
 use crate::{Block, Transaction};
 
@@ -94,8 +94,9 @@ pub fn encode_block(block: &Block) -> Result<Vec<u8>, String> {
 
 /// Experimentally hash the deterministic CBOR representation of a transaction.
 ///
-/// This hashes the encoded CBOR bytes directly.
-/// It does not yet define an official NOVA transaction identifier.
+/// The transaction uses its own experimental cryptographic domain.
+///
+/// This is not yet an official NOVA transaction identifier.
 pub fn hash_transaction_cbor(
     transaction: &Transaction,
     algorithm: HashAlgorithm,
@@ -104,19 +105,20 @@ pub fn hash_transaction_cbor(
 
     validate_deterministic_cbor(&bytes)?;
 
-    Ok(hash_bytes(algorithm, &bytes))
+    hash_bytes_with_domain(algorithm, HashDomain::Transaction, &bytes)
 }
 
 /// Experimentally hash the deterministic CBOR representation of a block.
 ///
-/// This hashes the encoded CBOR bytes directly.
-/// It does not yet define an official NOVA block identifier.
+/// The block uses a separate experimental cryptographic domain.
+///
+/// This is not yet an official NOVA block identifier.
 pub fn hash_block_cbor(block: &Block, algorithm: HashAlgorithm) -> Result<Hash256, String> {
     let bytes = encode_block(block)?;
 
     validate_deterministic_cbor(&bytes)?;
 
-    Ok(hash_bytes(algorithm, &bytes))
+    hash_bytes_with_domain(algorithm, HashDomain::Block, &bytes)
 }
 
 #[derive(Serialize)]
@@ -140,7 +142,9 @@ struct BlockWire<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hashing::{blake3_hash, sha256};
+
+    use crate::hashing::{blake3_hash, hash_bytes_with_domain, sha256};
+
     use crate::resource_limits::ResourceLimitError;
     use crate::{BlockHeader, Transaction};
 
@@ -413,47 +417,59 @@ mod tests {
     }
 
     // ---------------------------------------------------------
-    // EXPERIMENTAL CBOR + HASHING INTEGRATION
+    // EXPERIMENTAL CBOR + DOMAIN-SEPARATED HASHING
     // ---------------------------------------------------------
 
     #[test]
-    fn transaction_sha256_matches_hash_of_encoded_cbor() {
+    fn transaction_sha256_matches_domain_separated_hash() {
         let tx = sample_transaction();
         let bytes = encode_transaction(&tx).unwrap();
 
         let integrated_hash = hash_transaction_cbor(&tx, HashAlgorithm::Sha256).unwrap();
 
-        assert_eq!(integrated_hash, sha256(&bytes));
+        let expected =
+            hash_bytes_with_domain(HashAlgorithm::Sha256, HashDomain::Transaction, &bytes).unwrap();
+
+        assert_eq!(integrated_hash, expected);
     }
 
     #[test]
-    fn transaction_blake3_matches_hash_of_encoded_cbor() {
+    fn transaction_blake3_matches_domain_separated_hash() {
         let tx = sample_transaction();
         let bytes = encode_transaction(&tx).unwrap();
 
         let integrated_hash = hash_transaction_cbor(&tx, HashAlgorithm::Blake3).unwrap();
 
-        assert_eq!(integrated_hash, blake3_hash(&bytes));
+        let expected =
+            hash_bytes_with_domain(HashAlgorithm::Blake3, HashDomain::Transaction, &bytes).unwrap();
+
+        assert_eq!(integrated_hash, expected);
     }
 
     #[test]
-    fn block_sha256_matches_hash_of_encoded_cbor() {
+    fn block_sha256_matches_domain_separated_hash() {
         let block = sample_block();
         let bytes = encode_block(&block).unwrap();
 
         let integrated_hash = hash_block_cbor(&block, HashAlgorithm::Sha256).unwrap();
 
-        assert_eq!(integrated_hash, sha256(&bytes));
+        let expected =
+            hash_bytes_with_domain(HashAlgorithm::Sha256, HashDomain::Block, &bytes).unwrap();
+
+        assert_eq!(integrated_hash, expected);
     }
 
     #[test]
-    fn block_blake3_matches_hash_of_encoded_cbor() {
+    fn block_blake3_matches_domain_separated_hash() {
         let block = sample_block();
         let bytes = encode_block(&block).unwrap();
 
         let integrated_hash = hash_block_cbor(&block, HashAlgorithm::Blake3).unwrap();
 
-        assert_eq!(integrated_hash, blake3_hash(&bytes));
+        let expected =
+            hash_bytes_with_domain(HashAlgorithm::Blake3, HashDomain::Block, &bytes).unwrap();
+
+        assert_eq!(integrated_hash, expected);
     }
 
     #[test]
@@ -504,5 +520,43 @@ mod tests {
         let second = hash_block_cbor(&block, HashAlgorithm::Blake3).unwrap();
 
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn transaction_and_block_domains_are_distinct() {
+        let payload = b"same experimental payload";
+
+        let transaction_hash =
+            hash_bytes_with_domain(HashAlgorithm::Sha256, HashDomain::Transaction, payload)
+                .unwrap();
+
+        let block_hash =
+            hash_bytes_with_domain(HashAlgorithm::Sha256, HashDomain::Block, payload).unwrap();
+
+        assert_ne!(transaction_hash, block_hash);
+    }
+
+    #[test]
+    fn transaction_hash_does_not_equal_raw_cbor_hash() {
+        let tx = sample_transaction();
+        let bytes = encode_transaction(&tx).unwrap();
+
+        let domain_hash = hash_transaction_cbor(&tx, HashAlgorithm::Sha256).unwrap();
+
+        let raw_hash = sha256(&bytes);
+
+        assert_ne!(domain_hash, raw_hash);
+    }
+
+    #[test]
+    fn block_hash_does_not_equal_raw_cbor_hash() {
+        let block = sample_block();
+        let bytes = encode_block(&block).unwrap();
+
+        let domain_hash = hash_block_cbor(&block, HashAlgorithm::Blake3).unwrap();
+
+        let raw_hash = blake3_hash(&bytes);
+
+        assert_ne!(domain_hash, raw_hash);
     }
 }

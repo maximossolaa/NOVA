@@ -2,11 +2,8 @@
 //!
 //! This module compares SHA-256 and BLAKE3.
 //!
-//! IMPORTANT:
-//! - No hashing algorithm has been selected as the final NOVA standard.
-//! - This module hashes raw bytes only.
-//! - Canonical serialization and domain separation must be specified
-//!   before hashes are used as protocol identifiers.
+//! Domain separation is experimental and is not yet a finalized
+//! NOVA protocol specification.
 
 use sha2::{Digest, Sha256};
 
@@ -16,6 +13,20 @@ pub enum HashAlgorithm {
     Sha256,
     Blake3,
 }
+
+/// Experimental object domains.
+///
+/// Numeric identifiers are provisional and must not be treated
+/// as finalized protocol constants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u16)]
+pub enum HashDomain {
+    Transaction = 1,
+    Block = 2,
+}
+
+/// Experimental domain separation format version.
+pub const DOMAIN_FORMAT_VERSION: u16 = 1;
 
 /// Fixed-size 256-bit hash output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -50,8 +61,6 @@ pub fn sha256(input: &[u8]) -> Hash256 {
 }
 
 /// Calculates BLAKE3 over raw input bytes.
-///
-/// The default BLAKE3 hash mode produces a 256-bit digest.
 pub fn blake3_hash(input: &[u8]) -> Hash256 {
     let digest = blake3::hash(input);
 
@@ -66,65 +75,90 @@ pub fn hash_bytes(algorithm: HashAlgorithm, input: &[u8]) -> Hash256 {
     }
 }
 
+/// Builds the experimental domain-separated preimage.
+///
+/// Format:
+///
+/// MAGIC                  = b"NOVA-HASH\0"
+/// FORMAT_VERSION        = u16 big-endian
+/// DOMAIN_ID             = u16 big-endian
+/// PAYLOAD_LENGTH        = u64 big-endian
+/// PAYLOAD               = exact payload bytes
+///
+/// The explicit payload length makes the encoding unambiguous.
+pub fn build_domain_preimage(domain: HashDomain, payload: &[u8]) -> Result<Vec<u8>, String> {
+    let payload_length =
+        u64::try_from(payload.len()).map_err(|_| "payload length exceeds u64".to_owned())?;
+
+    let mut preimage = Vec::with_capacity(22 + payload.len());
+
+    preimage.extend_from_slice(b"NOVA-HASH\0");
+    preimage.extend_from_slice(&DOMAIN_FORMAT_VERSION.to_be_bytes());
+    preimage.extend_from_slice(&(domain as u16).to_be_bytes());
+    preimage.extend_from_slice(&payload_length.to_be_bytes());
+    preimage.extend_from_slice(payload);
+
+    Ok(preimage)
+}
+
+/// Calculates a domain-separated hash.
+///
+/// This function does not serialize objects.
+/// Callers must provide the exact bytes to be hashed.
+pub fn hash_bytes_with_domain(
+    algorithm: HashAlgorithm,
+    domain: HashDomain,
+    payload: &[u8],
+) -> Result<Hash256, String> {
+    let preimage = build_domain_preimage(domain, payload)?;
+
+    Ok(hash_bytes(algorithm, &preimage))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn sha256_empty_input_matches_known_vector() {
-        let result = sha256(b"");
-
         assert_eq!(
-            result.to_hex(),
+            sha256(b"").to_hex(),
             "e3b0c44298fc1c149afbf4c8996fb924\
              27ae41e4649b934ca495991b7852b855"
-                .replace(' ', "")
         );
     }
 
     #[test]
     fn sha256_abc_matches_known_vector() {
-        let result = sha256(b"abc");
-
         assert_eq!(
-            result.to_hex(),
+            sha256(b"abc").to_hex(),
             "ba7816bf8f01cfea414140de5dae2223\
              b00361a396177a9cb410ff61f20015ad"
-                .replace(' ', "")
         );
     }
 
     #[test]
     fn blake3_empty_input_matches_known_vector() {
-        let result = blake3_hash(b"");
-
         assert_eq!(
-            result.to_hex(),
+            blake3_hash(b"").to_hex(),
             "af1349b9f5f9a1a6a0404dea36dcc949\
              9bcb25c9adc112b7cc9a93cae41f3262"
-                .replace(' ', "")
         );
     }
 
     #[test]
     fn blake3_abc_matches_known_vector() {
-        let result = blake3_hash(b"abc");
-
         assert_eq!(
-            result.to_hex(),
+            blake3_hash(b"abc").to_hex(),
             "6437b3ac38465133ffb63b75273a8db5\
              48c558465d79db03fd359c6cd5bd9d85"
-                .replace(' ', "")
         );
     }
 
     #[test]
     fn both_algorithms_produce_256_bit_hashes() {
-        let sha = sha256(b"NOVA");
-        let blake = blake3_hash(b"NOVA");
-
-        assert_eq!(sha.as_bytes().len(), 32);
-        assert_eq!(blake.as_bytes().len(), 32);
+        assert_eq!(sha256(b"NOVA").as_bytes().len(), 32);
+        assert_eq!(blake3_hash(b"NOVA").as_bytes().len(), 32);
     }
 
     #[test]
@@ -132,15 +166,12 @@ mod tests {
         let input = b"NOVA experimental hashing";
 
         assert_eq!(hash_bytes(HashAlgorithm::Sha256, input), sha256(input));
-
         assert_eq!(hash_bytes(HashAlgorithm::Blake3, input), blake3_hash(input));
     }
 
     #[test]
     fn different_algorithms_produce_different_outputs() {
-        let input = b"NOVA";
-
-        assert_ne!(sha256(input), blake3_hash(input));
+        assert_ne!(sha256(b"NOVA"), blake3_hash(b"NOVA"));
     }
 
     #[test]
@@ -149,5 +180,94 @@ mod tests {
 
         assert_eq!(sha256(input), sha256(input));
         assert_eq!(blake3_hash(input), blake3_hash(input));
+    }
+
+    #[test]
+    fn domain_preimage_has_expected_structure() {
+        let preimage = build_domain_preimage(HashDomain::Transaction, b"abc").unwrap();
+
+        let expected = concat!(
+            "4e4f56412d4841534800",
+            "0001",
+            "0001",
+            "0000000000000003",
+            "616263"
+        );
+
+        let actual = preimage
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn sha256_domain_separation_matches_fixed_vector() {
+        let result =
+            hash_bytes_with_domain(HashAlgorithm::Sha256, HashDomain::Transaction, b"abc").unwrap();
+
+        assert_eq!(
+            result.to_hex(),
+            "ecaab92cbb0d372b77de85abe931a0a2\
+             dcf0d8261b959c3d4a9850d29368170d"
+        );
+    }
+
+    #[test]
+    fn different_domains_produce_different_preimages() {
+        let transaction = build_domain_preimage(HashDomain::Transaction, b"same").unwrap();
+
+        let block = build_domain_preimage(HashDomain::Block, b"same").unwrap();
+
+        assert_ne!(transaction, block);
+    }
+
+    #[test]
+    fn different_domains_produce_different_sha256_hashes() {
+        let transaction =
+            hash_bytes_with_domain(HashAlgorithm::Sha256, HashDomain::Transaction, b"same")
+                .unwrap();
+
+        let block =
+            hash_bytes_with_domain(HashAlgorithm::Sha256, HashDomain::Block, b"same").unwrap();
+
+        assert_ne!(transaction, block);
+    }
+
+    #[test]
+    fn different_domains_produce_different_blake3_hashes() {
+        let transaction =
+            hash_bytes_with_domain(HashAlgorithm::Blake3, HashDomain::Transaction, b"same")
+                .unwrap();
+
+        let block =
+            hash_bytes_with_domain(HashAlgorithm::Blake3, HashDomain::Block, b"same").unwrap();
+
+        assert_ne!(transaction, block);
+    }
+
+    #[test]
+    fn domain_hashing_is_repeatable() {
+        let first = hash_bytes_with_domain(HashAlgorithm::Blake3, HashDomain::Transaction, b"NOVA")
+            .unwrap();
+
+        let second =
+            hash_bytes_with_domain(HashAlgorithm::Blake3, HashDomain::Transaction, b"NOVA")
+                .unwrap();
+
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn domain_hash_changes_when_payload_changes() {
+        let first = hash_bytes_with_domain(HashAlgorithm::Sha256, HashDomain::Transaction, b"NOVA")
+            .unwrap();
+
+        let second =
+            hash_bytes_with_domain(HashAlgorithm::Sha256, HashDomain::Transaction, b"NOVA2")
+                .unwrap();
+
+        assert_ne!(first, second);
     }
 }
