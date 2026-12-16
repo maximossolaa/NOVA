@@ -28,7 +28,7 @@ Devem passar por uma NOVA Improvement Proposal (NIP), especialmente mudanças qu
 - segurança, privacidade ou requisitos de participação;
 - compatibilidade entre versões e regras de atualização.
 
-A classificação de uma mudança como relevante deve ser justificada publicamente. Em caso de dúvida razoável, deve-se usar o processo de NIP.
+A classificação de uma mudança como relevante deve ser justificada publicamente. Em caso de dúvida razoável, deve-se usar o processo de NIP. Use o [modelo de NIP](NIP-TEMPLATE.md) para estruturar a proposta.
 
 ## 3. Fluxo proposto para NIPs
 
