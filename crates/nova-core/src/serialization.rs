@@ -11,7 +11,12 @@ use crate::hashing::{hash_bytes_with_domain, Hash256, HashAlgorithm, HashDomain}
 use crate::resource_limits::ResourceLimits;
 use crate::{Block, Transaction};
 
-const SCHEMA_VERSION: u64 = 1;
+/// Schema version of the block and transaction wire format.
+///
+/// Public because other codecs embed a block inside their own document and must
+/// state the same version, rather than keeping a second copy of the number that
+/// can drift.
+pub const SCHEMA_VERSION: u64 = 1;
 
 /// Validate deterministic CBOR and return its decoded value.
 ///
