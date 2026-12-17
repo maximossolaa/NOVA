@@ -21,6 +21,7 @@ pub mod serialization;
 pub mod signed_block;
 pub mod signed_transaction;
 pub mod signed_transaction_codec;
+pub mod state;
 
 use std::fmt;
 
