@@ -337,6 +337,9 @@ mod tests {
         let mut next = state_before.clone();
         next.apply_block(&block.transactions).unwrap();
 
+        // The header and the signed parent are the same value: a block that
+        // named two different parents would have two ancestries.
+        block.header.parent = parent;
         block.header.merkle_root = merkle_root(ALGORITHM, &block.transactions).unwrap();
         block.header.state_root = state_root(ALGORITHM, &next).unwrap();
 

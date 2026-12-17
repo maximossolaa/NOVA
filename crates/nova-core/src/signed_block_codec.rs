@@ -195,6 +195,15 @@ pub fn decode_signed_block(bytes: &[u8]) -> Result<SignedBlock, String> {
         parent,
     };
 
+    // The two parent fields must agree before anything is verified: a stored
+    // block that names two ancestries is not a block this node can reason about.
+    if signed.block.header.parent != signed.parent {
+        return Err(format!(
+            "header parent {:?} disagrees with the signed parent {parent:?}",
+            signed.block.header.parent
+        ));
+    }
+
     signed
         .verify_signature(crate::hashing::HashAlgorithm::Blake3)
         .map_err(|error| error.to_string())?;
@@ -310,7 +319,8 @@ mod tests {
         block.header.merkle_root = merkle_root(ALGORITHM, &block.transactions).unwrap();
         block.header.state_root = state_root(ALGORITHM, &State::new()).unwrap();
 
-        SignedBlock::sign(ALGORITHM, &identity(), NETWORK, block, None).unwrap()
+        let parent = block.header.parent;
+        SignedBlock::sign(ALGORITHM, &identity(), NETWORK, block, parent).unwrap()
     }
 
     #[test]
@@ -484,6 +494,27 @@ mod tests {
             for (key, entry) in entries.iter_mut() {
                 if key == &Value::from("schema_version") {
                     *entry = Value::from(99u64);
+                }
+            }
+        }
+
+        let bytes = cbor2::to_canonical_vec(&value).unwrap();
+        assert!(decode_signed_block(&bytes).is_err());
+    }
+
+    #[test]
+    fn rejects_a_block_whose_two_parents_disagree() {
+        let original = signed_block(1, 100);
+        let mut value: Value = decode_deterministic_cbor_with_limits(
+            &encode_signed_block(&original).unwrap(),
+            &limits(),
+        )
+        .unwrap();
+
+        if let Value::Map(ref mut entries) = value {
+            for (key, entry) in entries.iter_mut() {
+                if key == &Value::from("parent") {
+                    *entry = Value::Bytes(vec![7u8; 32]);
                 }
             }
         }

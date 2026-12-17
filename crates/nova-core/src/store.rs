@@ -437,7 +437,8 @@ mod tests {
         block.header.merkle_root = merkle_root(ALGORITHM, &block.transactions).unwrap();
         block.header.state_root = state_root(ALGORITHM, &State::new()).unwrap();
 
-        SignedBlock::sign(ALGORITHM, &identity(), NETWORK, block, None).unwrap()
+        let parent = block.header.parent;
+        SignedBlock::sign(ALGORITHM, &identity(), NETWORK, block, parent).unwrap()
     }
 
     fn hash_of(signed: &SignedBlock) -> BlockHash {

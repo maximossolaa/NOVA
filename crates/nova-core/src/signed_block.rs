@@ -47,6 +47,17 @@ pub enum SignedBlockError {
     NotAuthorized(String),
     /// The block claims a parent that does not match the one supplied.
     ParentMismatch,
+    /// The header's parent and the signed parent disagree.
+    ///
+    /// The two fields exist for different reasons — the header is what the hash
+    /// commits to, the signed parent is what the signature covers — and a block
+    /// where they differ is claiming two different ancestries.
+    ParentDisagreement {
+        /// The parent the header names.
+        header: Option<BlockHash>,
+        /// The parent the signature covers.
+        signed: Option<BlockHash>,
+    },
     /// The underlying identity operation failed.
     Identity(IdentityError),
     /// The signature preimage would exceed the supported size.
@@ -58,6 +69,16 @@ impl fmt::Display for SignedBlockError {
         match self {
             Self::BlockHash(error) => write!(f, "block hashing failed: {error}"),
             Self::InvalidBlock(message) => write!(f, "invalid block: {message}"),
+            Self::ParentDisagreement { header, signed } => write!(
+                f,
+                "header parent {} disagrees with the signed parent {}",
+                header
+                    .map(|hash| hash.to_hex())
+                    .unwrap_or_else(|| "none".to_string()),
+                signed
+                    .map(|hash| hash.to_hex())
+                    .unwrap_or_else(|| "none".to_string()),
+            ),
             Self::ProducerKeyMismatch => {
                 f.write_str("block producer key does not derive the claimed producer address")
             }
@@ -110,11 +131,12 @@ pub struct SignedBlock {
     pub signature: Signature,
     /// The parent hash the producer committed to.
     ///
-    /// Carried explicitly rather than read from the block header, because the
-    /// header's parent field is a display string in the current data model. When
-    /// the header carries a `BlockHash` this field becomes redundant — and it
-    /// stays, because redundancy here is what lets an old node verify a block
-    /// without reinterpreting an old header.
+    /// Redundant with `block.header.parent` by design, and the redundancy is
+    /// checked: [`Self::sign`] and the codec both refuse a signed block whose
+    /// two parent fields disagree. Two fields that can silently disagree are
+    /// worse than one, but one field is not enough — the signature covers this
+    /// one, and a verifier reading only the header would be trusting a field
+    /// whose binding it has not checked.
     pub parent: Option<BlockHash>,
 }
 
@@ -134,6 +156,15 @@ impl SignedBlock {
             .validate_structure()
             .map_err(|error| SignedBlockError::InvalidBlock(error.to_string()))?;
 
+        // The two parent fields must agree, or a block could be signed as the
+        // child of one block while its header names another.
+        if block.header.parent != parent {
+            return Err(SignedBlockError::ParentDisagreement {
+                header: block.header.parent,
+                signed: parent,
+            });
+        }
+
         let block_hash = block_hash_from_body(algorithm, &network_id, &block, parent)?;
 
         let producer = identity.public_key();
@@ -151,7 +182,17 @@ impl SignedBlock {
     }
 
     /// Recomputes this block's hash.
+    ///
+    /// Refuses a block whose two parent fields disagree: hashing it under one of
+    /// them would give a valid identity to a block that claims two ancestries.
     pub fn block_hash(&self, algorithm: HashAlgorithm) -> Result<BlockHash, SignedBlockError> {
+        if self.block.header.parent != self.parent {
+            return Err(SignedBlockError::ParentDisagreement {
+                header: self.block.header.parent,
+                signed: self.parent,
+            });
+        }
+
         Ok(block_hash_from_body(
             algorithm,
             &self.network_id,
@@ -361,8 +402,20 @@ mod tests {
         }
     }
 
+    /// The parent the fixtures use, so the header and the signed parent agree.
+    fn parent() -> BlockHash {
+        BlockHash::from_bytes([6u8; 32])
+    }
+
     fn signed() -> SignedBlock {
-        SignedBlock::sign(ALGORITHM, &identity(), NETWORK, block(1, 1000), None).unwrap()
+        SignedBlock::sign(
+            ALGORITHM,
+            &identity(),
+            NETWORK,
+            block(1, 1000),
+            Some(parent()),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -376,7 +429,8 @@ mod tests {
         // The signed block must hash exactly like a bare block does, otherwise
         // two components would disagree about the identity of the same block.
         let candidate = signed();
-        let direct = block_hash_from_body(ALGORITHM, &NETWORK, &candidate.block, None).unwrap();
+        let direct =
+            block_hash_from_body(ALGORITHM, &NETWORK, &candidate.block, Some(parent())).unwrap();
         assert_eq!(candidate.block_hash(ALGORITHM).unwrap(), direct);
     }
 
@@ -412,12 +466,41 @@ mod tests {
 
     #[test]
     fn changing_the_parent_invalidates_the_signature() {
+        // Changing one of the two parent fields without the other is now caught
+        // before the signature is even checked: the block would be claiming two
+        // different ancestries.
         let mut candidate = signed();
         candidate.parent = Some(BlockHash::from_bytes([9u8; 32]));
+        assert!(matches!(
+            candidate.verify_signature(ALGORITHM),
+            Err(SignedBlockError::ParentDisagreement { .. })
+        ));
+    }
+
+    #[test]
+    fn changing_both_parent_fields_still_fails_the_signature() {
+        // With both fields moved together the block is internally consistent,
+        // and the only thing left to catch it is the signature.
+        let mut candidate = signed();
+        let other = BlockHash::from_bytes([9u8; 32]);
+        candidate.block.header.parent = Some(other);
+        candidate.parent = Some(other);
+
         assert_eq!(
             candidate.verify_signature(ALGORITHM),
             Err(SignedBlockError::SignatureVerificationFailed)
         );
+    }
+
+    #[test]
+    fn a_signed_block_whose_parents_disagree_has_no_hash() {
+        let mut candidate = signed();
+        candidate.block.header.parent = None;
+
+        assert!(matches!(
+            candidate.block_hash(ALGORITHM),
+            Err(SignedBlockError::ParentDisagreement { .. })
+        ));
     }
 
     #[test]
@@ -472,7 +555,7 @@ mod tests {
         empty.transactions.clear();
 
         assert!(matches!(
-            SignedBlock::sign(ALGORITHM, &identity(), NETWORK, empty, None),
+            SignedBlock::sign(ALGORITHM, &identity(), NETWORK, empty, Some(parent())),
             Err(SignedBlockError::BlockHash(_))
         ));
     }
@@ -548,6 +631,8 @@ mod tests {
 
     #[test]
     fn genesis_with_a_parent_is_rejected() {
+        // The header says "no parent", the signed parent says otherwise: the
+        // disagreement is caught before hashing.
         let result = SignedBlock::sign(
             ALGORITHM,
             &identity(),
@@ -555,6 +640,29 @@ mod tests {
             block(0, 1000),
             Some(BlockHash::from_bytes([1u8; 32])),
         );
-        assert!(matches!(result, Err(SignedBlockError::BlockHash(_))));
+        assert!(matches!(
+            result,
+            Err(SignedBlockError::ParentDisagreement { .. })
+        ));
+    }
+
+    #[test]
+    fn a_genesis_with_a_parent_in_the_header_is_rejected() {
+        // Both fields agree, so the disagreement check passes and the block hash
+        // is what refuses: a genesis cannot have a parent.
+        let mut candidate = block(0, 1000);
+        candidate.header.parent = Some(BlockHash::from_bytes([1u8; 32]));
+
+        let result = SignedBlock::sign(
+            ALGORITHM,
+            &identity(),
+            NETWORK,
+            candidate,
+            Some(BlockHash::from_bytes([1u8; 32])),
+        );
+
+        // The structure check runs first and already refuses a genesis with a
+        // parent, so this is the error that surfaces.
+        assert!(matches!(result, Err(SignedBlockError::InvalidBlock(_))));
     }
 }
