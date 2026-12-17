@@ -30,6 +30,7 @@ A NOVA é uma iniciativa de pesquisa e desenvolvimento de uma infraestrutura mon
 - Integração opcional com stablecoins, mantendo NOVA como moeda nativa principal.
 - Projeto público e aberto desde o início; fundador inicial único, sem pressupor controle permanente.
 - Governança de desenvolvimento em modelo híbrido: revisão técnica por mantenedores e deliberação comunitária para mudanças relevantes do protocolo. O processo vinculante ainda está em elaboração.
+- Postura sobre concentração de poder de consenso, aprovada em 17/12/2026: o consenso será desenhado para que acumular poder não gere ganho proporcional e para que a fragmentação de identidade tenha custo, sem identificação obrigatória de operadores. Mecanismos e parâmetros pendentes.
 
 ### Preferências e propostas ainda não especificadas
 - Barreira adaptativa para validadores é a preferência atual do fundador, mas seus critérios não foram aprovados.
