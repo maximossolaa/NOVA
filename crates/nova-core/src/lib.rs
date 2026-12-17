@@ -13,6 +13,7 @@
 
 pub mod block;
 pub mod decoding;
+pub mod genesis;
 pub mod hashing;
 pub mod identity;
 pub mod merkle;

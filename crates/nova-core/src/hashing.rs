@@ -29,6 +29,12 @@ pub enum HashDomain {
     /// Its own domain so that a state root can never be confused with a merkle
     /// root or a block hash, even though all three are 32 bytes.
     State = 4,
+    /// Genesis allocation commitment.
+    ///
+    /// Distinct from `State` because the two commit to different things: the
+    /// allocation as written, and the state it produces. They must not collide,
+    /// or a tool could not tell which one it is holding.
+    Genesis = 5,
 }
 
 /// Experimental domain separation format version.

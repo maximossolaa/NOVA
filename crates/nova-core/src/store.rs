@@ -361,11 +361,20 @@ impl BlockStore {
         Ok(heights)
     }
 
-    /// Number of blocks stored.
+    /// Number of blocks on disk, indexed or not.
+    ///
+    /// Counts files rather than trusting the index, which is the whole point:
+    /// the store writes the block before the index entry, so a crash can leave a
+    /// block nothing names. Comparing this with the number of heights the index
+    /// reaches is how a rebuild notices.
     pub fn block_count(&self) -> Result<usize, StoreError> {
         let directory = self.root.join(BLOCKS_DIR);
 
-        let entries = fs::read_dir(&directory).map_err(io_error("read directory", &directory))?;
+        let entries = match fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(error) => return Err(io_error("read directory", directory)(error)),
+        };
 
         let mut count = 0;
 

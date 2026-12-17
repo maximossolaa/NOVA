@@ -53,6 +53,11 @@ pub enum BlockValidationError {
     },
     /// The header's merkle root does not match the body.
     MerkleRootMismatch,
+    /// A genesis block carries an allocation that cannot be used.
+    ///
+    /// A genesis is the only block allowed to create balance, so its body is
+    /// checked as an allocation rather than as transfers.
+    Genesis(crate::genesis::GenesisError),
     /// The header's state root does not match the state the block produces.
     ///
     /// This is the check that makes "the state after this block" a claim the
@@ -94,6 +99,7 @@ impl fmt::Display for BlockValidationError {
             Self::MerkleRootMismatch => {
                 f.write_str("block header merkle root does not match the body")
             }
+            Self::Genesis(error) => write!(f, "invalid genesis allocation: {error}"),
             Self::StateRootMismatch { claimed, actual } => write!(
                 f,
                 "block header state root does not match the state the block produces \
@@ -193,12 +199,35 @@ pub fn validate_block<A: BlockAuthority>(
         .map_err(BlockValidationError::Signature)?;
 
     // 6. State: applied to a copy, so a failure leaves the caller's state alone.
-    let mut next = state.clone();
+    //
+    //    A genesis is the exception, and it is the whole point of the exception:
+    //    its body is the initial allocation, not a list of transfers. There is no
+    //    sender to debit because there is no earlier state to debit from. Every
+    //    other block must move balance that already exists.
+    let next = if signed.block.header.parent.is_none() {
+        crate::genesis::Genesis::new(
+            signed
+                .block
+                .transactions
+                .iter()
+                .map(|transaction| crate::genesis::GenesisAllocation {
+                    address: transaction.recipient,
+                    balance: transaction.amount,
+                })
+                .collect(),
+        )
+        .and_then(|genesis| genesis.state())
+        .map_err(BlockValidationError::Genesis)?
+    } else {
+        let mut next = state.clone();
 
-    for transaction in &signed.block.transactions {
-        next.apply_transaction(transaction)
-            .map_err(BlockValidationError::State)?;
-    }
+        for transaction in &signed.block.transactions {
+            next.apply_transaction(transaction)
+                .map_err(BlockValidationError::State)?;
+        }
+
+        next
+    };
 
     // 7. The state the block produces must be the state it committed to.
     //
@@ -308,8 +337,8 @@ mod tests {
 
     /// The state after the valid genesis block: address 1 paid 100 to address 2.
     fn state_after_genesis() -> State {
-        let mut state = funded_state();
-        state.apply_block(&[transfer(1, 2, 100, 1)]).unwrap();
+        let mut state = State::new();
+        state.credit(address(2), 100).unwrap();
         state
     }
 
@@ -346,21 +375,20 @@ mod tests {
         SignedBlock::sign(ALGORITHM, signer, NETWORK, block, parent).unwrap()
     }
 
+    /// A genesis whose body allocates 100 to address 2.
+    ///
+    /// A genesis allocates rather than transfers: there is no earlier state to
+    /// debit, so its body is read as the initial allocation and its header must
+    /// commit to the state that allocation produces.
     fn valid_genesis() -> SignedBlock {
-        signed_block(
-            block_at(
-                0,
-                vec![Transaction {
-                    sender: address(1),
-                    recipient: address(2),
-                    amount: 100,
-                    nonce: 1,
-                }],
-            ),
-            None,
-            &funded_state(),
-            &identity(),
-        )
+        let mut block = block_at(0, vec![transfer(0, 2, 100, 1)]);
+
+        let mut state = State::new();
+        state.credit(address(2), 100).unwrap();
+        block.header.merkle_root = merkle_root(ALGORITHM, &block.transactions).unwrap();
+        block.header.state_root = state_root(ALGORITHM, &state).unwrap();
+
+        SignedBlock::sign(ALGORITHM, &identity(), NETWORK, block, None).unwrap()
     }
 
     fn transfer(sender: u8, recipient: u8, amount: u128, nonce: u64) -> Transaction {
@@ -386,7 +414,9 @@ mod tests {
         .unwrap();
 
         assert_eq!(validated.merkle_root, signed.block.header.merkle_root);
-        assert_eq!(validated.state.balance(&address(1)), 9_900);
+        // The genesis allocation is the whole state; the funded state it was
+        // validated against is not used, because a genesis does not spend from it.
+        assert_eq!(validated.state.balance(&address(1)), 0);
         assert_eq!(validated.state.balance(&address(2)), 100);
     }
 
@@ -493,23 +523,35 @@ mod tests {
 
     #[test]
     fn rejects_a_block_whose_transactions_cannot_apply() {
-        // The block claims a state root computed over the transactions it
-        // carries, so the state check is what fails — not the root.
-        let mut candidate = block_at(0, vec![transfer(9, 2, 100, 1)]);
-        let mut imagined = State::new();
+        // A non-genesis block that spends money the sender does not have. Its
+        // header commits to the state it would produce if the sender did have it,
+        // so the state check is what fails — not the root.
+        let genesis = valid_genesis();
+        let genesis_hash = genesis.block_hash(ALGORITHM).unwrap();
+
+        let mut candidate = block_at(1, vec![transfer(9, 2, 100, 1)]);
+        let mut imagined = state_after_genesis();
         imagined.credit(address(9), 1_000).unwrap();
         imagined.apply_block(&candidate.transactions).unwrap();
+        candidate.header.parent = Some(genesis_hash);
         candidate.header.merkle_root = merkle_root(ALGORITHM, &candidate.transactions).unwrap();
         candidate.header.state_root = state_root(ALGORITHM, &imagined).unwrap();
-        let signed = SignedBlock::sign(ALGORITHM, &identity(), NETWORK, candidate, None).unwrap();
+        let signed = SignedBlock::sign(
+            ALGORITHM,
+            &identity(),
+            NETWORK,
+            candidate,
+            Some(genesis_hash),
+        )
+        .unwrap();
 
         assert!(matches!(
             validate_block(
                 ALGORITHM,
                 &NETWORK,
-                &funded_state(),
+                &state_after_genesis(),
                 &signed,
-                None,
+                Some(genesis_hash),
                 &AcceptAllAuthority,
             ),
             Err(BlockValidationError::State(StateError::UnknownSender))
@@ -558,7 +600,9 @@ mod tests {
 
     #[test]
     fn validates_a_chain_of_two_blocks() {
-        let state = funded_state();
+        // A genesis allocates from nothing, so the chain starts from an empty
+        // state whatever the caller was holding.
+        let state = State::new();
 
         let genesis = valid_genesis();
         let genesis_hash = genesis.block_hash(ALGORITHM).unwrap();
@@ -587,7 +631,7 @@ mod tests {
 
     #[test]
     fn chain_validation_reports_the_failing_index() {
-        let state = funded_state();
+        let state = State::new();
         let genesis = valid_genesis();
 
         // The second block claims the wrong parent.
@@ -617,7 +661,7 @@ mod tests {
 
     #[test]
     fn chain_validation_does_not_mutate_on_failure() {
-        let state = funded_state();
+        let state = State::new();
         let before = state.clone();
         let genesis = valid_genesis();
 

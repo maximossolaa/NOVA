@@ -154,7 +154,15 @@ Sem nenhuma das cinco decisões, dois itens são puramente técnicos e fecham o 
 Depois disso, o nó reconstrói a própria cadeia e a etapa 6 (P2P) pode começar sem que a
 emissão esteja decidida. É o caminho que recomendo.
 
-### O que exatamente falta no item 2
+**Feito em 17/12/2026 (commit seguinte):** o gênese carrega a alocação inicial no
+próprio corpo do bloco, o header se compromete com o estado que ela produz, e
+`Node::load` reconstrói esse estado a partir do gênese — sem ser informado de nada.
+O nó reconstrói a própria cadeia. `genesis.rs` cuida da alocação (ordem canônica,
+sem endereço repetido, sem saldo zero, soma conferida contra um teto que é
+argumento e não constante). O que continua NÃO decidido: o teto, a curva, quem
+está no gênese.
+
+### O que exatamente faltava no item 2 (histórico)
 
 O `state_root` do gênese já é o compromisso com o estado inicial — a peça existe. O que falta
 é **onde o estado inicial vem**: hoje o nó começa vazio e nenhum bloco pode creditar

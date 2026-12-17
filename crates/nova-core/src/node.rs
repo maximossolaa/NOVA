@@ -22,6 +22,7 @@
 use std::fmt;
 
 use crate::block::BlockHash;
+use crate::genesis::{Genesis, GenesisError};
 use crate::hashing::HashAlgorithm;
 use crate::signed_block::{BlockAuthority, SignedBlock};
 use crate::state::State;
@@ -68,12 +69,15 @@ pub enum NodeError {
         /// What is wrong.
         reason: String,
     },
+    /// The genesis block was refused, so there is no chain to start.
+    Genesis(GenesisError),
 }
 
 impl fmt::Display for NodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::AlreadyKnown { hash } => write!(f, "block {hash} is already known"),
+            Self::Genesis(error) => write!(f, "genesis refused: {error}"),
             Self::NotTheTip { tip, claimed } => write!(
                 f,
                 "block claims parent {claimed:?}, but the tip is {tip:?}",
@@ -134,6 +138,11 @@ pub struct Node<S: BlockStoreLike, A: BlockAuthority> {
     algorithm: HashAlgorithm,
     network_id: [u8; 32],
     fork_policy: ForkPolicy,
+    /// The cap a genesis allocation is checked against.
+    ///
+    /// `u128::MAX` until a supply decision is made: no cap is invented here, and
+    /// the sum is still checked for overflow.
+    genesis_cap: u128,
     tip: Option<BlockHash>,
     /// Hash and height of every block in the chain, in order.
     chain: Vec<(BlockHash, u64)>,
@@ -160,6 +169,16 @@ pub trait BlockStoreLike {
 
     /// Records the genesis hash.
     fn set_genesis(&self, hash: BlockHash) -> Result<(), StoreError>;
+
+    /// Number of stored blocks that no height names, or `None` when the store
+    /// cannot tell.
+    ///
+    /// A block can reach the disk without its index entry: the store writes the
+    /// block durably first, precisely so a crash leaves an orphan rather than a
+    /// dangling index. On a rebuild that orphan is invisible to the walk — it is
+    /// a block the node holds and the chain does not reach. Stores that can count
+    /// their blocks report it; a store that cannot says so instead of guessing.
+    fn unindexed_blocks(&self, indexed: usize) -> Result<Option<usize>, StoreError>;
 }
 
 impl BlockStoreLike for BlockStore {
@@ -182,6 +201,12 @@ impl BlockStoreLike for BlockStore {
     fn set_genesis(&self, hash: BlockHash) -> Result<(), StoreError> {
         BlockStore::set_genesis(self, hash)
     }
+
+    fn unindexed_blocks(&self, indexed: usize) -> Result<Option<usize>, StoreError> {
+        let stored = BlockStore::block_count(self)?;
+
+        Ok(stored.checked_sub(indexed))
+    }
 }
 
 impl<S: BlockStoreLike, A: BlockAuthority> Node<S, A> {
@@ -193,10 +218,26 @@ impl<S: BlockStoreLike, A: BlockAuthority> Node<S, A> {
             algorithm,
             network_id,
             fork_policy: ForkPolicy::Refuse,
+            genesis_cap: u128::MAX,
             tip: None,
             chain: Vec::new(),
             state: State::new(),
         }
+    }
+
+    /// Sets the cap genesis allocations are checked against.
+    ///
+    /// Set before any block is accepted. Whether NOVA has a supply cap, and what
+    /// it is, is not decided by this module; a node that has been given one
+    /// enforces it.
+    pub fn with_genesis_cap(mut self, cap: u128) -> Self {
+        self.genesis_cap = cap;
+        self
+    }
+
+    /// The cap genesis allocations are checked against.
+    pub fn genesis_cap(&self) -> u128 {
+        self.genesis_cap
     }
 
     /// The current tip.
@@ -237,6 +278,14 @@ impl<S: BlockStoreLike, A: BlockAuthority> Node<S, A> {
         }
 
         let parent = signed.block.header.parent;
+
+        // A genesis is the one block whose body is an allocation rather than a
+        // list of transfers, so it is checked as one. Doing this before the tip
+        // check and before validation means a genesis that allocates something
+        // other than what its header says never reaches the store.
+        if parent.is_none() {
+            check_genesis(&signed, self.algorithm, self.genesis_cap).map_err(NodeError::Genesis)?;
+        }
 
         if self.fork_policy == ForkPolicy::Refuse && parent != self.tip {
             return Err(NodeError::NotTheTip {
@@ -292,8 +341,11 @@ impl<S: BlockStoreLike, A: BlockAuthority> Node<S, A> {
         let mut height = 0u64;
         let mut state = State::new();
         let mut parent: Option<BlockHash> = None;
+        let mut stored_blocks = 0usize;
 
         while let Some(hash) = node.store.hash_at_height(height)? {
+            stored_blocks += 1;
+
             let Some(signed) = node.store.get(&hash)? else {
                 return Err(NodeError::CorruptChain {
                     reason: format!("index at height {height} names {hash}, which is not stored"),
@@ -315,6 +367,24 @@ impl<S: BlockStoreLike, A: BlockAuthority> Node<S, A> {
                 });
             }
 
+            // The genesis is where the initial balance comes from. Checking its
+            // allocation here is what lets the rebuild start from a funded state
+            // instead of inventing one: the state is derived from the block, and
+            // the block's own state root is then compared against it by
+            // `validate_block` like any other.
+            if parent.is_none() {
+                check_genesis(&signed, algorithm, node.genesis_cap).map_err(|error| {
+                    NodeError::CorruptChain {
+                        reason: format!("stored genesis {hash} is not a valid genesis: {error}"),
+                    }
+                })?;
+
+                state =
+                    genesis_state(&signed, algorithm).map_err(|error| NodeError::CorruptChain {
+                        reason: format!("stored genesis {hash} cannot be rebuilt: {error}"),
+                    })?;
+            }
+
             let validated = validate_block(
                 algorithm,
                 &network_id,
@@ -334,11 +404,79 @@ impl<S: BlockStoreLike, A: BlockAuthority> Node<S, A> {
             height += 1;
         }
 
+        // A hole in the middle is caught by the loop, which stops at the first
+        // missing height. A block the index never names is the other half of the
+        // same problem and the loop cannot see it: it is a block the store holds
+        // and the chain does not reach, so it is reported rather than ignored.
+        if let Some(orphans) = node.store.unindexed_blocks(stored_blocks)? {
+            if orphans != 0 {
+                return Err(NodeError::CorruptChain {
+                    reason: format!("{orphans} stored blocks are not named by any height"),
+                });
+            }
+        }
+
         node.tip = parent;
         node.state = state;
 
         Ok(node)
     }
+}
+
+/// Reads the allocation a genesis block carries.
+///
+/// The body of a genesis is its allocation, one entry per "transaction" the
+/// block carries: the block format already has a list, a merkle root over it and
+/// a wire encoding for it, and giving the first block a second shape would mean
+/// a block whose meaning depends on its height.
+///
+/// This is a reading, not a decision. Who is allocated what is nobody's answer
+/// yet; this only says that whatever a genesis carries is the thing the chain
+/// starts from, and that it must match the state root in the genesis header.
+fn genesis_allocation(signed: &SignedBlock) -> Result<Genesis, GenesisError> {
+    let allocations = signed
+        .block
+        .transactions
+        .iter()
+        .map(|transaction| crate::genesis::GenesisAllocation {
+            address: transaction.recipient,
+            balance: transaction.amount,
+        })
+        .collect();
+
+    Genesis::new(allocations)
+}
+
+/// The state a genesis block allocates.
+fn genesis_state(signed: &SignedBlock, algorithm: HashAlgorithm) -> Result<State, GenesisError> {
+    let genesis = genesis_allocation(signed)?;
+    let state = genesis.state()?;
+
+    // The header must commit to the state the allocation produces. Without this
+    // a genesis could allocate one thing and sign another.
+    let expected = genesis.state_root(algorithm)?;
+
+    if expected != signed.block.header.state_root {
+        return Err(GenesisError::HeaderMismatch {
+            claimed: signed.block.header.state_root,
+            actual: expected,
+        });
+    }
+
+    Ok(state)
+}
+
+/// Checks that a genesis block carries a usable allocation within the cap.
+fn check_genesis(
+    signed: &SignedBlock,
+    algorithm: HashAlgorithm,
+    cap: u128,
+) -> Result<(), GenesisError> {
+    let genesis = genesis_allocation(signed)?;
+    genesis.validate(cap)?;
+    genesis_state(signed, algorithm)?;
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -384,10 +522,9 @@ mod tests {
 
     /// The state a test chain starts from: one account, credited from outside.
     ///
-    /// No state change can create money yet — issuance does not exist — so the
-    /// funding is a genesis allocation rather than a transaction. A real genesis
-    /// would carry this allocation in its own commitment; here it is a helper,
-    /// which is exactly the gap `docs/EMISSAO.md` describes.
+    /// The funding is a genesis allocation, carried in the genesis block itself
+    /// — not a helper a node is handed. That is the difference the genesis module
+    /// makes: a node can rebuild this chain from its store alone.
     fn genesis_state() -> State {
         let mut state = State::new();
         state.credit(address(1), 1_000_000).unwrap();
@@ -414,32 +551,30 @@ mod tests {
         candidate
     }
 
+    /// A genesis whose body allocates one account and whose header commits to
+    /// the state that allocation produces.
     fn genesis() -> SignedBlock {
-        SignedBlock::sign(
-            ALGORITHM,
-            &identity(),
-            NETWORK,
-            block_after(
-                0,
-                None,
-                &genesis_state(),
-                vec![Transaction {
-                    sender: address(1),
-                    recipient: address(2),
-                    amount: 1_000,
-                    nonce: 1,
-                }],
-            ),
+        let mut candidate = block(
+            0,
             None,
-        )
-        .unwrap()
+            // The allocation, written as the block's body: recipient is who gets
+            // it, amount is how much. The sender field is not read on a genesis.
+            vec![Transaction {
+                sender: address(0),
+                recipient: address(1),
+                amount: 1_000_000,
+                nonce: 1,
+            }],
+        );
+
+        candidate.header.state_root = state_root(ALGORITHM, &genesis_state()).unwrap();
+
+        SignedBlock::sign(ALGORITHM, &identity(), NETWORK, candidate, None).unwrap()
     }
 
-    /// A node whose state already holds the genesis allocation.
-    fn funded_node() -> Node<MemoryStore, SingleProducerAuthority> {
-        let mut node = Node::new(MemoryStore::new(), authority(), ALGORITHM, NETWORK);
-        node.state = genesis_state();
-        node
+    /// A node with no chain yet. It starts empty; the genesis brings the funding.
+    fn empty_node() -> Node<MemoryStore, SingleProducerAuthority> {
+        Node::new(MemoryStore::new(), authority(), ALGORITHM, NETWORK)
     }
 
     fn child(parent: BlockHash, height: u64, transactions: Vec<Transaction>) -> SignedBlock {
@@ -534,6 +669,10 @@ mod tests {
             *self.genesis.borrow_mut() = Some(hash);
             Ok(())
         }
+
+        fn unindexed_blocks(&self, indexed: usize) -> Result<Option<usize>, StoreError> {
+            Ok(self.blocks.borrow().len().checked_sub(indexed))
+        }
     }
 
     fn node() -> Node<MemoryStore, SingleProducerAuthority> {
@@ -549,7 +688,7 @@ mod tests {
 
     #[test]
     fn accepts_a_genesis() {
-        let mut node = funded_node();
+        let mut node = empty_node();
         let genesis = genesis();
         let hash = genesis.block_hash(ALGORITHM).unwrap();
 
@@ -559,12 +698,14 @@ mod tests {
         );
         assert_eq!(node.tip(), Some(hash));
         assert_eq!(node.height(), 1);
-        assert_eq!(node.state().balance(&address(2)), 1_000);
+        // The balance came from the genesis block itself, not from the node.
+        assert_eq!(node.state().balance(&address(1)), 1_000_000);
+        assert_eq!(node.state().len(), 1);
     }
 
     #[test]
     fn refuses_a_duplicate_before_doing_any_work() {
-        let mut node = funded_node();
+        let mut node = empty_node();
         let genesis = genesis();
         let hash = genesis.block_hash(ALGORITHM).unwrap();
 
@@ -578,7 +719,7 @@ mod tests {
 
     #[test]
     fn accepts_a_child_of_the_tip() {
-        let mut node = funded_node();
+        let mut node = empty_node();
         let genesis = genesis();
         let genesis_hash = genesis.block_hash(ALGORITHM).unwrap();
         node.accept_block(genesis).unwrap();
@@ -588,7 +729,7 @@ mod tests {
             1,
             node.state(),
             vec![Transaction {
-                sender: address(2),
+                sender: address(1),
                 recipient: address(3),
                 amount: 400,
                 nonce: 1,
@@ -606,7 +747,7 @@ mod tests {
 
     #[test]
     fn refuses_a_block_that_does_not_extend_the_tip() {
-        let mut node = funded_node();
+        let mut node = empty_node();
         let first = genesis();
         let genesis_hash = first.block_hash(ALGORITHM).unwrap();
         node.accept_block(first).unwrap();
@@ -618,16 +759,22 @@ mod tests {
             ALGORITHM,
             &identity(),
             NETWORK,
-            block(
-                0,
-                None,
-                vec![Transaction {
-                    sender: address(1),
-                    recipient: address(4),
-                    amount: 7,
-                    nonce: 1,
-                }],
-            ),
+            {
+                let mut candidate = block(
+                    0,
+                    None,
+                    vec![Transaction {
+                        sender: address(0),
+                        recipient: address(4),
+                        amount: 7,
+                        nonce: 1,
+                    }],
+                );
+                let mut state = State::new();
+                state.credit(address(4), 7).unwrap();
+                candidate.header.state_root = state_root(ALGORITHM, &state).unwrap();
+                candidate
+            },
             None,
         )
         .unwrap();
@@ -645,7 +792,7 @@ mod tests {
 
     #[test]
     fn refuses_an_invalid_block_and_keeps_the_tip() {
-        let mut node = funded_node();
+        let mut node = empty_node();
         let genesis = genesis();
         let genesis_hash = genesis.block_hash(ALGORITHM).unwrap();
         node.accept_block(genesis).unwrap();
@@ -656,7 +803,7 @@ mod tests {
             genesis_hash,
             1,
             vec![Transaction {
-                sender: address(2),
+                sender: address(1),
                 recipient: address(3),
                 amount: 400,
                 nonce: 1,
@@ -704,7 +851,7 @@ mod tests {
 
     #[test]
     fn rebuilds_the_chain_from_the_store() {
-        let mut node = funded_node();
+        let mut node = empty_node();
 
         let genesis = genesis();
         let genesis_hash = genesis.block_hash(ALGORITHM).unwrap();
@@ -715,7 +862,7 @@ mod tests {
             1,
             node.state(),
             vec![Transaction {
-                sender: address(2),
+                sender: address(1),
                 recipient: address(3),
                 amount: 400,
                 nonce: 1,
@@ -726,27 +873,25 @@ mod tests {
 
         // Drop the node and rebuild it over the same store.
         //
-        // The rebuild replays from an empty state, and the genesis spends money
-        // that no state transition ever created — issuance does not exist. So the
-        // rebuild fails, and it *should*: a node that could rebuild this chain
-        // would be a node that invents the funding. This is the exact gap a real
-        // genesis has to close, and the next commit closes it by carrying the
-        // initial allocation in the genesis commitment.
+        // The rebuild replays from an empty state, and the genesis is what puts
+        // the initial balance there: the allocation is in the genesis block, its
+        // header commits to the state it produces, and the rebuild checks that
+        // commitment like any other. A node that could not do this would either
+        // have to be handed the funding or invent it.
         let store = std::mem::take(&mut node.store);
 
-        assert!(matches!(
-            Node::load(store, authority(), ALGORITHM, NETWORK),
-            Err(NodeError::CorruptChain { .. })
-        ));
+        let rebuilt = Node::load(store, authority(), ALGORITHM, NETWORK).unwrap();
 
-        assert_eq!(node.tip(), Some(second_hash));
-        assert_eq!(node.height(), 2);
-        assert_eq!(node.state().balance(&address(3)), 400);
+        assert_eq!(rebuilt.tip(), Some(second_hash));
+        assert_eq!(rebuilt.height(), 2);
+        assert_eq!(rebuilt.state().balance(&address(1)), 1_000_000 - 400);
+        assert_eq!(rebuilt.state().balance(&address(3)), 400);
+        assert_eq!(rebuilt.state(), node.state());
     }
 
     #[test]
     fn rebuilding_detects_a_gap_in_the_chain() {
-        let mut node = funded_node();
+        let mut node = empty_node();
 
         let genesis = genesis();
         let genesis_hash = genesis.block_hash(ALGORITHM).unwrap();
@@ -758,21 +903,29 @@ mod tests {
             2,
             node.state(),
             vec![Transaction {
-                sender: address(2),
+                sender: address(1),
                 recipient: address(3),
                 amount: 1,
                 nonce: 1,
             }],
         );
         let orphan_hash = orphan.block_hash(ALGORITHM).unwrap();
-        node.store.append(orphan_hash, &orphan, 2).unwrap();
+        // Only the block is written, not the index entry at height 2: the node
+        // would refuse a block that does not extend its tip, and the point here
+        // is a store that already contains a block nothing links to.
+        node.store
+            .blocks
+            .borrow_mut()
+            .insert(orphan_hash, orphan.clone());
+        assert!(node.store.contains(&orphan_hash));
+        assert_eq!(node.store.hash_at_height(2).unwrap(), None);
+        assert_eq!(node.store.hash_at_height(1).unwrap(), None);
 
         let store = std::mem::take(&mut node.store);
 
         // The rebuild refuses rather than inventing a chain. It stops at the
-        // genesis first, because the genesis spends money that was never issued
-        // (see `rebuilds_the_chain_from_the_store`); the gap is the second
-        // defence and is exercised by the height test below.
+        // gap: height 1 is missing, so there is nothing to walk from the genesis
+        // to height 2, and a chain with a hole is not a shorter chain.
         assert!(matches!(
             Node::load(store, authority(), ALGORITHM, NETWORK),
             Err(NodeError::CorruptChain { .. })
@@ -780,10 +933,84 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_genesis_that_allocates_more_than_the_cap() {
+        let mut node = empty_node().with_genesis_cap(999_999);
+
+        assert!(matches!(
+            node.accept_block(genesis()),
+            Err(NodeError::Genesis(GenesisError::ExceedsCap { .. }))
+        ));
+        assert_eq!(node.tip(), None);
+    }
+
+    #[test]
+    fn refuses_a_genesis_whose_header_commits_to_another_state() {
+        let mut node = empty_node();
+
+        // The header says the state is empty; the body allocates a million.
+        let mut candidate = block(
+            0,
+            None,
+            vec![Transaction {
+                sender: address(0),
+                recipient: address(1),
+                amount: 1_000_000,
+                nonce: 1,
+            }],
+        );
+        candidate.header.state_root = state_root(ALGORITHM, &State::new()).unwrap();
+        let lying = SignedBlock::sign(ALGORITHM, &identity(), NETWORK, candidate, None).unwrap();
+
+        assert!(matches!(
+            node.accept_block(lying),
+            Err(NodeError::Genesis(GenesisError::HeaderMismatch { .. }))
+        ));
+        assert_eq!(node.tip(), None);
+        assert!(node.state().is_empty());
+    }
+
+    #[test]
+    fn refuses_a_genesis_that_allocates_nothing() {
+        // A block with no body has no merkle root, so it cannot even be built as
+        // one. The refusal happens earlier than the allocation check, and that is
+        // the honest place for it: an empty genesis never becomes a block at all.
+        let empty = Block {
+            header: BlockHeader {
+                height: 0,
+                parent: None,
+                merkle_root: [0u8; 32],
+                state_root: [0u8; 32],
+                timestamp_unix_seconds: 1_700_000_000,
+            },
+            transactions: Vec::new(),
+        };
+
+        assert!(matches!(
+            SignedBlock::sign(ALGORITHM, &identity(), NETWORK, empty, None),
+            Err(crate::signed_block::SignedBlockError::BlockHash(_))
+        ));
+    }
+
+    #[test]
+    fn a_genesis_allocation_survives_a_rebuild_without_being_told() {
+        // The whole point of the module: the node that rebuilds is handed a
+        // store and nothing else. The funding is in the chain, not in a caller.
+        let mut node = empty_node();
+        node.accept_block(genesis()).unwrap();
+
+        let store = std::mem::take(&mut node.store);
+        let rebuilt = Node::load(store, authority(), ALGORITHM, NETWORK).unwrap();
+
+        assert_eq!(rebuilt.state(), node.state());
+        assert_eq!(rebuilt.state().balance(&address(1)), 1_000_000);
+        assert_eq!(rebuilt.genesis_cap(), u128::MAX);
+    }
+
+    #[test]
     fn rebuilding_detects_a_block_that_does_not_validate() {
         // The store holds a block that is well-formed bytes but invalid against
         // the state before it. A node that trusted the store would run on it.
-        let mut node = funded_node();
+        let mut node = empty_node();
 
         let genesis = genesis();
         let genesis_hash = genesis.block_hash(ALGORITHM).unwrap();
@@ -794,7 +1021,7 @@ mod tests {
             genesis_hash,
             1,
             vec![Transaction {
-                sender: address(2),
+                sender: address(1),
                 recipient: address(3),
                 amount: 1,
                 nonce: 1,
@@ -822,9 +1049,7 @@ mod tests {
 
     #[test]
     fn rebuilding_detects_a_height_that_disagrees_with_the_index() {
-        let store = MemoryStore::new();
-        let mut node = Node::new(store, authority(), ALGORITHM, NETWORK);
-        node.state.credit(address(1), 1_000_000).unwrap();
+        let mut node = empty_node();
 
         let genesis = genesis();
         node.accept_block(genesis.clone()).unwrap();
@@ -849,21 +1074,23 @@ mod tests {
 
         let store = BlockStore::open(&path).unwrap();
         let mut node = Node::new(store, authority(), ALGORITHM, NETWORK);
-        node.state.credit(address(1), 1_000_000).unwrap();
 
         let genesis = genesis();
         let genesis_hash = genesis.block_hash(ALGORITHM).unwrap();
         node.accept_block(genesis).unwrap();
 
-        // The block survives the round trip; the rebuild refuses it for the same
-        // reason as above — the genesis spends money that was never issued.
+        // The block survives the round trip, and so does the state it allocated:
+        // a node opened over this store rebuilds the same balance without being
+        // told what it was.
         let store = BlockStore::open(&path).unwrap();
 
         assert!(store.get(&genesis_hash).unwrap().is_some());
-        assert!(matches!(
-            Node::load(store, authority(), ALGORITHM, NETWORK),
-            Err(NodeError::CorruptChain { .. })
-        ));
+
+        let rebuilt = Node::load(store, authority(), ALGORITHM, NETWORK).unwrap();
+
+        assert_eq!(rebuilt.tip(), Some(genesis_hash));
+        assert_eq!(rebuilt.height(), 1);
+        assert_eq!(rebuilt.state().balance(&address(1)), 1_000_000);
 
         let _ = std::fs::remove_dir_all(&path);
     }
