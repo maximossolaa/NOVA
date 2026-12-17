@@ -1,14 +1,23 @@
 //! Experimental foundational types for NOVA.
 //!
-//! This crate intentionally does not implement signatures, balances,
-//! networking, mining, staking, or consensus.
+//! This crate provides foundational data structures,
+//! experimental cryptographic hashing, deterministic serialization,
+//! decoding, Ed25519 identity support and signed transactions.
 //!
-//! Cryptographic hashing is experimental and not yet part of a
-//! finalized NOVA protocol specification.
+//! Balances, networking, mining, staking, and consensus
+//! are not implemented.
+//!
+//! Cryptographic hashing, identity, signed transactions and
+//! serialization are experimental and are not yet part of
+//! a finalized NOVA protocol specification.
 
+pub mod decoding;
 pub mod hashing;
+pub mod identity;
 pub mod resource_limits;
 pub mod serialization;
+pub mod signed_transaction;
+pub mod signed_transaction_codec;
 
 use std::fmt;
 
@@ -25,15 +34,19 @@ impl Transaction {
         if self.sender.trim().is_empty() {
             return Err(ValidationError::EmptySender);
         }
+
         if self.recipient.trim().is_empty() {
             return Err(ValidationError::EmptyRecipient);
         }
+
         if self.sender == self.recipient {
             return Err(ValidationError::SelfTransfer);
         }
+
         if self.amount == 0 {
             return Err(ValidationError::ZeroAmount);
         }
+
         Ok(())
     }
 }
@@ -59,7 +72,7 @@ impl Block {
             (0, Some(_)) => return Err(ValidationError::GenesisHasParent),
             (_, None) => return Err(ValidationError::MissingParent),
             (_, Some(parent)) if parent.trim().is_empty() => {
-                return Err(ValidationError::EmptyParentId)
+                return Err(ValidationError::EmptyParentId);
             }
             _ => {}
         }
@@ -105,34 +118,46 @@ impl std::error::Error for ValidationError {}
 mod tests {
     use super::*;
 
-    fn valid_transaction() -> Transaction {
-        Transaction {
-            sender: "nova1sender".into(),
-            recipient: "nova1recipient".into(),
-            amount: 100,
-            nonce: 0,
-        }
-    }
-
     #[test]
     fn accepts_well_formed_transaction() {
-        assert!(valid_transaction().validate_structure().is_ok());
+        let transaction = Transaction {
+            sender: "alice".to_owned(),
+            recipient: "bob".to_owned(),
+            amount: 100,
+            nonce: 1,
+        };
+
+        assert!(transaction.validate_structure().is_ok());
     }
 
     #[test]
     fn rejects_zero_amount() {
-        let mut tx = valid_transaction();
-        tx.amount = 0;
+        let transaction = Transaction {
+            sender: "alice".to_owned(),
+            recipient: "bob".to_owned(),
+            amount: 0,
+            nonce: 1,
+        };
 
-        assert_eq!(tx.validate_structure(), Err(ValidationError::ZeroAmount));
+        assert_eq!(
+            transaction.validate_structure(),
+            Err(ValidationError::ZeroAmount)
+        );
     }
 
     #[test]
     fn rejects_self_transfer() {
-        let mut tx = valid_transaction();
-        tx.recipient = tx.sender.clone();
+        let transaction = Transaction {
+            sender: "alice".to_owned(),
+            recipient: "alice".to_owned(),
+            amount: 100,
+            nonce: 1,
+        };
 
-        assert_eq!(tx.validate_structure(), Err(ValidationError::SelfTransfer));
+        assert_eq!(
+            transaction.validate_structure(),
+            Err(ValidationError::SelfTransfer)
+        );
     }
 
     #[test]
