@@ -30,7 +30,26 @@ que não podem ser validados por quem recebe.
 
 ---
 
-## 2. Ordem correta de construção
+## 2. Onde o código está agora (atualizado em 17/12/2026)
+
+| Etapa | Estado |
+|---|---|
+| 1. Hash de bloco real | **Feito** — `block.rs` + `merkle.rs` (árvore, provas, raiz do corpo) |
+| 2. Bloco assinado | **Feito** — `signed_block.rs`, com `BlockAuthority` plugável |
+| 3. Estado (saldos + nonce) | **Feito** — `state.rs`, esparso, aritmética checada |
+| 4. Validação de estado | **Feito** — `validation.rs`, em ordem de custo, com cadeia |
+| 5. Armazenamento | **Falta** |
+| 6. P2P de blocos | **Falta** |
+| 7. Consenso | Parâmetros abertos; o encaixe (`BlockAuthority`) existe |
+
+Testes: 308 no workspace. `fmt` e `clippy -D warnings` limpos.
+
+**Lacuna conhecida:** `BlockHeader` não carrega a raiz de Merkle, então
+`validation.rs` a recebe como parâmetro. É o próximo item de formato a mudar.
+
+---
+
+## 3. Ordem correta de construção
 
 A ordem não é arbitrária: cada etapa depende da anterior para poder ser verificada.
 
@@ -49,7 +68,7 @@ antes de 6 produz consenso sobre nada.
 
 ---
 
-## 3. Etapa 1 — Hash de bloco real
+## 4. Etapa 1 — Hash de bloco real
 
 **O que muda:** `previous_block_id: Option<String>` vira `Option<BlockHash>`, onde
 `BlockHash` é o `Hash256` já existente. O hash do bloco é calculado sobre o **header
@@ -74,7 +93,7 @@ Merkle, se o header inclui o produtor do bloco.
 
 ---
 
-## 4. Etapa 2 — Bloco assinado
+## 5. Etapa 2 — Bloco assinado
 
 Um bloco precisa provar quem o produziu, senão o consenso não tem o que verificar. A
 estrutura é a mesma de `SignedTransaction`: assinatura sobre o hash do header, domínio
@@ -86,7 +105,7 @@ etapa 7. Isso precisa ficar claro no código para ninguém confundir os dois.
 
 ---
 
-## 5. Etapa 3 — Estado e saldos
+## 6. Etapa 3 — Estado e saldos
 
 Hoje não existe saldo. Uma transação diz "alice manda 100 para bob" e nada verifica se
 alice tem 100.
@@ -106,7 +125,7 @@ decisão que precisa ser registrada antes de escrever código.
 
 ---
 
-## 6. Etapa 4 — Validação de estado
+## 7. Etapa 4 — Validação de estado
 
 Separar **validação estrutural** (já existe) de **validação de estado** (nova):
 
@@ -125,7 +144,7 @@ válidas. Aplicação parcial cria estado que não corresponde a nenhuma cadeia 
 
 ---
 
-## 7. Etapa 5 — Armazenamento
+## 8. Etapa 5 — Armazenamento
 
 Sem persistência, reiniciar o nó apaga a cadeia. O mínimo é um armazenamento
 chave-valor de blocos por hash, mais um índice de altura.
@@ -139,7 +158,7 @@ arquivos, política de poda.
 
 ---
 
-## 8. Etapa 6 — P2P de blocos
+## 9. Etapa 6 — P2P de blocos
 
 Só depois das etapas 1–5 faz sentido. A pergunta que o P2P responde é: *como um nó que
 entrou agora descobre a cadeia e confia nela?*
@@ -171,7 +190,7 @@ transporte, descoberta de pares (bootstrap, DHT), se haverá nós sementes.
 
 ---
 
-## 9. Etapa 7 — Consenso
+## 10. Etapa 7 — Consenso
 
 Bloqueado por uma decisão que ainda não existe. As duas simulações
 (`SIMULADOR-CONCENTRACAO-RESULTADOS.md` e `OPCAO-5-IDENTIFICACAO-OPCIONAL.md`) mostraram
@@ -184,17 +203,21 @@ provisório e não segurança.
 
 ---
 
-## 10. Recomendação de sequência
+## 11. Recomendação de sequência
 
-**Agora:** etapas 1 e 2 (hash de bloco real e bloco assinado). São pequenas, fecham um
-buraco grave de segurança do modelo de dados e não dependem de nenhuma decisão pendente
-que ainda não tenha resposta — exceto a escolha do algoritmo de hash, que é pequena e
-reversível.
+**Feito:** etapas 1 a 4, em 17/12/2026. O hash do bloco é real e cobre o corpo; o bloco é
+assinado com autoridade plugável; o estado tem saldos, nonce e aplicação atômica; e a
+validação existe na ordem de custo certa, com checagem de rede e de cadeia.
 
-**Depois:** decisão sobre endereço (tipo fixo, não string), que destrava as etapas 3 e 4.
+**Agora:** a raiz de Merkle precisa entrar no `BlockHeader`. Hoje ela é parâmetro de
+`validate_block`, o que funciona mas deixa a obrigação no chamador. É uma mudança de
+formato com versão nova, e destrava a etapa 5 sem depender de nada.
 
-**Depois:** armazenamento, depois P2P.
+**Depois:** armazenamento (etapa 5) — sem ele, reiniciar o nó apaga a cadeia.
 
-**Consenso por último**, e com a decisão de mecanismo tomada antes.
+**Depois:** P2P de blocos (etapa 6).
+
+**Consenso por último**, com os parâmetros do Gasper decididos antes. O encaixe
+(`BlockAuthority`) já existe e não bloqueia nada.
 
 Nada nesta página é decisão. A ordem é recomendação.
