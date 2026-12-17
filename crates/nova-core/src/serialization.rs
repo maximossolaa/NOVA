@@ -5,7 +5,7 @@
 //! Floats, maps supplied by callers, and indefinite-length items are not part
 //! of the NOVA data model in this module.
 
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 
 use crate::hashing::{hash_bytes_with_domain, Hash256, HashAlgorithm, HashDomain};
 use crate::resource_limits::ResourceLimits;
@@ -84,8 +84,8 @@ pub fn validate_deterministic_cbor_with_limits(
 pub fn encode_transaction(transaction: &Transaction) -> Result<Vec<u8>, String> {
     let wire = TransactionWire {
         schema_version: SCHEMA_VERSION,
-        sender: &transaction.sender,
-        recipient: &transaction.recipient,
+        sender: ByteString(transaction.sender.as_bytes()),
+        recipient: ByteString(transaction.recipient.as_bytes()),
         amount: transaction.amount,
         nonce: transaction.nonce,
     };
@@ -100,8 +100,8 @@ pub fn encode_block(block: &Block) -> Result<Vec<u8>, String> {
         .iter()
         .map(|transaction| TransactionWire {
             schema_version: SCHEMA_VERSION,
-            sender: &transaction.sender,
-            recipient: &transaction.recipient,
+            sender: ByteString(transaction.sender.as_bytes()),
+            recipient: ByteString(transaction.recipient.as_bytes()),
             amount: transaction.amount,
             nonce: transaction.nonce,
         })
@@ -203,11 +203,27 @@ pub fn hash_block_cbor_with_limits(
     hash_bytes_with_domain(algorithm, HashDomain::Block, &bytes)
 }
 
+/// A byte string on the wire.
+///
+/// `serde` derives render a `&[u8]` as a sequence of integers, not as CBOR
+/// bytes, so the field would cost 33 bytes of header per address and decode as
+/// an array. This newtype calls `serialize_bytes`, which is what produces the
+/// `5820...` byte string the decoder expects.
+struct ByteString<'a>(&'a [u8]);
+
+impl Serialize for ByteString<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bytes(self.0)
+    }
+}
+
 #[derive(Serialize)]
 struct TransactionWire<'a> {
     schema_version: u64,
-    sender: &'a str,
-    recipient: &'a str,
+    // Raw 32-byte addresses, not text: fixed width, no spelling ambiguity, and
+    // smaller than the `nova:...` form they used to be written as.
+    sender: ByteString<'a>,
+    recipient: ByteString<'a>,
     amount: u128,
     nonce: u64,
 }
@@ -226,13 +242,18 @@ mod tests {
     use super::*;
 
     use crate::hashing::{blake3_hash, hash_bytes_with_domain, sha256};
+    use crate::identity::Address;
     use crate::resource_limits::ResourceLimitError;
     use crate::{BlockHeader, Transaction};
 
+    // The fixed CBOR vectors below carry the addresses as raw bytes: sender is
+    // 32 bytes of 0x01, recipient is 32 bytes of 0x02, each prefixed by the CBOR
+    // byte-string header 5820 (major type 2, length 32).
+
     fn sample_transaction() -> Transaction {
         Transaction {
-            sender: "nova1sender".into(),
-            recipient: "nova1recipient".into(),
+            sender: Address::from_bytes([1u8; 32]),
+            recipient: Address::from_bytes([2u8; 32]),
             amount: 100,
             nonce: 7,
         }
@@ -321,6 +342,8 @@ mod tests {
 
     #[test]
     fn transaction_matches_fixed_deterministic_cbor_vector() {
+        // Addresses are byte strings (major type 2) of 32 bytes, so the CBOR
+        // header 5820 precedes each one. They used to be text (`nova:...`).
         let tx = sample_transaction();
         let bytes = encode_transaction(&tx).unwrap();
 
@@ -336,9 +359,9 @@ mod tests {
             "66616d6f756e74",
             "1864",
             "6673656e646572",
-            "6b6e6f76613173656e646572",
+            "58200101010101010101010101010101010101010101010101010101010101010101",
             "69726563697069656e74",
-            "6e6e6f766131726563697069656e74",
+            "58200202020202020202020202020202020202020202020202020202020202020202",
             "6e736368656d615f76657273696f6e",
             "01"
         );
@@ -368,9 +391,9 @@ mod tests {
             "66616d6f756e74",
             "1864",
             "6673656e646572",
-            "6b6e6f76613173656e646572",
+            "58200101010101010101010101010101010101010101010101010101010101010101",
             "69726563697069656e74",
-            "6e6e6f766131726563697069656e74",
+            "58200202020202020202020202020202020202020202020202020202020202020202",
             "6e736368656d615f76657273696f6e",
             "01",
             "6e736368656d615f76657273696f6e",
@@ -744,15 +767,18 @@ mod tests {
     }
 
     #[test]
-    fn limited_transaction_hash_rejects_oversized_sender() {
-        let mut tx = sample_transaction();
-        tx.sender = "a".repeat(33);
+    fn encoded_transaction_has_fixed_width_addresses() {
+        // 32 bytes each, not the 69-character `nova:...` spelling.
+        let tx = sample_transaction();
+        let without_addresses = encode_transaction(&Transaction {
+            sender: Address::from_bytes([0u8; 32]),
+            recipient: Address::from_bytes([0u8; 32]),
+            ..tx.clone()
+        })
+        .unwrap();
+        let with_addresses = encode_transaction(&tx).unwrap();
 
-        let limits = test_limits(1_000);
-
-        let result = hash_transaction_cbor_with_limits(&tx, HashAlgorithm::Sha256, &limits);
-
-        assert!(result.unwrap_err().contains("StringTooLarge"));
+        assert_eq!(with_addresses.len(), without_addresses.len());
     }
 
     #[test]

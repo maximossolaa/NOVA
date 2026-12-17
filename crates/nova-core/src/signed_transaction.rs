@@ -7,7 +7,7 @@
 
 use std::fmt;
 
-use crate::identity::{Identity, IdentityError, PublicKey, Signature};
+use crate::identity::{Identity, IdentityError, PublicKey, Signature, ADDRESS_LENGTH};
 use crate::resource_limits::{ResourceLimitError, ResourceLimits};
 use crate::Transaction;
 
@@ -104,7 +104,7 @@ impl SignedTransaction {
 
         let public_key = identity.public_key();
 
-        if transaction.sender != public_key.address().to_string() {
+        if transaction.sender != public_key.address() {
             return Err(SignedTransactionError::SenderPublicKeyMismatch);
         }
 
@@ -138,7 +138,7 @@ impl SignedTransaction {
 
         limits.validate_transaction(&self.transaction)?;
 
-        if self.transaction.sender != self.public_key.address().to_string() {
+        if self.transaction.sender != self.public_key.address() {
             return Err(SignedTransactionError::SenderPublicKeyMismatch);
         }
 
@@ -166,20 +166,16 @@ fn transaction_signing_message(
     network_id: &[u8; 32],
     transaction: &Transaction,
 ) -> Result<Vec<u8>, SignedTransactionError> {
-    let sender_length = u64::try_from(transaction.sender.len())
-        .map_err(|_| SignedTransactionError::MessageTooLarge)?;
-
-    let recipient_length = u64::try_from(transaction.recipient.len())
-        .map_err(|_| SignedTransactionError::MessageTooLarge)?;
-
+    // Addresses are fixed-width, so the signed message has a fixed length: no
+    // length prefixes are needed and there is nothing to overflow. Encoding
+    // them with prefixes would still be unambiguous, but the prefixes would
+    // always carry the same value.
     let total_length = SIGNED_TRANSACTION_DOMAIN
         .len()
         .checked_add(2)
         .and_then(|value| value.checked_add(32))
-        .and_then(|value| value.checked_add(8))
-        .and_then(|value| value.checked_add(transaction.sender.len()))
-        .and_then(|value| value.checked_add(8))
-        .and_then(|value| value.checked_add(transaction.recipient.len()))
+        .and_then(|value| value.checked_add(ADDRESS_LENGTH))
+        .and_then(|value| value.checked_add(ADDRESS_LENGTH))
         .and_then(|value| value.checked_add(16))
         .and_then(|value| value.checked_add(8))
         .ok_or(SignedTransactionError::MessageTooLarge)?;
@@ -196,10 +192,8 @@ fn transaction_signing_message(
 
     message.extend_from_slice(network_id);
 
-    message.extend_from_slice(&sender_length.to_be_bytes());
     message.extend_from_slice(transaction.sender.as_bytes());
 
-    message.extend_from_slice(&recipient_length.to_be_bytes());
     message.extend_from_slice(transaction.recipient.as_bytes());
 
     message.extend_from_slice(&transaction.amount.to_be_bytes());
@@ -225,6 +219,7 @@ fn default_limits() -> ResourceLimits {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::identity::Address;
 
     fn test_identity() -> Identity {
         Identity::from_secret_bytes([7u8; 32])
@@ -236,8 +231,8 @@ mod tests {
 
     fn test_transaction(identity: &Identity) -> Transaction {
         Transaction {
-            sender: identity.address().to_string(),
-            recipient: "nova:recipient".to_owned(),
+            sender: identity.address(),
+            recipient: Address::from_bytes([9u8; 32]),
             amount: 100,
             nonce: 1,
         }
@@ -269,7 +264,7 @@ mod tests {
     fn rejects_modified_recipient() {
         let mut signed = signed_transaction();
 
-        signed.transaction.recipient = "nova:attacker".to_owned();
+        signed.transaction.recipient = Address::from_bytes([8u8; 32]);
 
         assert!(signed.verify().is_err());
     }
@@ -296,7 +291,7 @@ mod tests {
     fn rejects_modified_sender() {
         let mut signed = signed_transaction();
 
-        signed.transaction.sender = "nova:attacker".to_owned();
+        signed.transaction.sender = Address::from_bytes([8u8; 32]);
 
         assert_eq!(
             signed.verify(),
@@ -345,11 +340,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_transaction_above_string_limit() {
+    fn rejects_self_transfer_before_signing() {
         let identity = test_identity();
 
+        // A recipient that is the sender must be refused before anything is
+        // signed: structural validation runs first.
         let transaction = Transaction {
-            recipient: "a".repeat(MAX_TRANSACTION_STRING_BYTES + 1),
+            recipient: identity.address(),
             ..test_transaction(&identity)
         };
 

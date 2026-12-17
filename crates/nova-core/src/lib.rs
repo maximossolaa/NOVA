@@ -22,24 +22,18 @@ pub mod signed_transaction_codec;
 
 use std::fmt;
 
+use crate::identity::Address;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Transaction {
-    pub sender: String,
-    pub recipient: String,
+    pub sender: Address,
+    pub recipient: Address,
     pub amount: u128,
     pub nonce: u64,
 }
 
 impl Transaction {
     pub fn validate_structure(&self) -> Result<(), ValidationError> {
-        if self.sender.trim().is_empty() {
-            return Err(ValidationError::EmptySender);
-        }
-
-        if self.recipient.trim().is_empty() {
-            return Err(ValidationError::EmptyRecipient);
-        }
-
         if self.sender == self.recipient {
             return Err(ValidationError::SelfTransfer);
         }
@@ -88,8 +82,6 @@ impl Block {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ValidationError {
-    EmptySender,
-    EmptyRecipient,
     SelfTransfer,
     ZeroAmount,
     GenesisHasParent,
@@ -100,8 +92,6 @@ pub enum ValidationError {
 impl fmt::Display for ValidationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let message = match self {
-            Self::EmptySender => "transaction sender cannot be empty",
-            Self::EmptyRecipient => "transaction recipient cannot be empty",
             Self::SelfTransfer => "sender and recipient must be different",
             Self::ZeroAmount => "transaction amount must be greater than zero",
             Self::GenesisHasParent => "genesis block cannot have a parent",
@@ -119,11 +109,15 @@ impl std::error::Error for ValidationError {}
 mod tests {
     use super::*;
 
+    fn address(byte: u8) -> Address {
+        Address::from_bytes([byte; 32])
+    }
+
     #[test]
     fn accepts_well_formed_transaction() {
         let transaction = Transaction {
-            sender: "alice".to_owned(),
-            recipient: "bob".to_owned(),
+            sender: address(1),
+            recipient: address(2),
             amount: 100,
             nonce: 1,
         };
@@ -134,8 +128,8 @@ mod tests {
     #[test]
     fn rejects_zero_amount() {
         let transaction = Transaction {
-            sender: "alice".to_owned(),
-            recipient: "bob".to_owned(),
+            sender: address(1),
+            recipient: address(2),
             amount: 0,
             nonce: 1,
         };
@@ -149,8 +143,8 @@ mod tests {
     #[test]
     fn rejects_self_transfer() {
         let transaction = Transaction {
-            sender: "alice".to_owned(),
-            recipient: "alice".to_owned(),
+            sender: address(1),
+            recipient: address(1),
             amount: 100,
             nonce: 1,
         };

@@ -1,14 +1,24 @@
 use nova_core::decoding::{
     decode_block, decode_block_with_limits, decode_transaction, decode_transaction_with_limits,
 };
+use nova_core::identity::Address;
 use nova_core::resource_limits::ResourceLimits;
 use nova_core::serialization::{encode_block, encode_transaction};
 use nova_core::{Block, BlockHeader, Transaction};
 
 use proptest::prelude::*;
 
+fn address_strategy() -> impl Strategy<Value = Address> {
+    any::<[u8; 32]>().prop_map(Address::from_bytes)
+}
+
 fn transaction_strategy() -> impl Strategy<Value = Transaction> {
-    ("[a-z]{1,16}", "[a-z]{1,16}", any::<u128>(), any::<u64>())
+    (
+        address_strategy(),
+        address_strategy(),
+        any::<u128>(),
+        any::<u64>(),
+    )
         .prop_filter(
             "sender and recipient must be different",
             |(sender, recipient, _, _)| sender != recipient,

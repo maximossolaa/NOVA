@@ -72,11 +72,11 @@ impl ResourceLimits {
 
     pub fn validate_transaction(
         &self,
-        transaction: &Transaction,
+        _transaction: &Transaction,
     ) -> Result<(), ResourceLimitError> {
-        self.validate_string(&transaction.sender)?;
-        self.validate_string(&transaction.recipient)?;
-
+        // Addresses are fixed-width byte arrays, so there is no length to
+        // enforce here: the type is the bound. The string budget still applies
+        // to the block's parent reference, which remains text.
         Ok(())
     }
 
@@ -408,6 +408,7 @@ fn scan_item(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::identity::Address;
     use crate::{BlockHeader, Transaction};
 
     fn test_limits() -> ResourceLimits {
@@ -422,8 +423,8 @@ mod tests {
 
     fn sample_transaction() -> Transaction {
         Transaction {
-            sender: "nova1sender".into(),
-            recipient: "nova1recipient".into(),
+            sender: Address::from_bytes([1u8; 32]),
+            recipient: Address::from_bytes([2u8; 32]),
             amount: 100,
             nonce: 1,
         }
@@ -466,19 +467,15 @@ mod tests {
     }
 
     #[test]
-    fn rejects_transaction_with_oversized_sender() {
-        let mut tx = sample_transaction();
-        tx.sender = "a".repeat(21);
+    fn addresses_are_not_bounded_by_the_string_budget() {
+        // The address is a fixed-width array, so the string budget no longer
+        // applies to it. The limit still applies to the parent reference.
+        let limits = ResourceLimits {
+            max_string_bytes: 0,
+            ..test_limits()
+        };
 
-        assert!(test_limits().validate_transaction(&tx).is_err());
-    }
-
-    #[test]
-    fn accepts_transaction_at_string_limit() {
-        let mut tx = sample_transaction();
-        tx.sender = "a".repeat(20);
-
-        assert!(test_limits().validate_transaction(&tx).is_ok());
+        assert!(limits.validate_transaction(&sample_transaction()).is_ok());
     }
 
     #[test]

@@ -5,6 +5,7 @@
 
 use cbor2::Value;
 
+use crate::identity::{Address, ADDRESS_LENGTH};
 use crate::resource_limits::ResourceLimits;
 use crate::serialization::decode_deterministic_cbor_with_limits;
 use crate::{Block, BlockHeader, Transaction};
@@ -385,11 +386,22 @@ fn decode_schema_version(value: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn decode_text(value: &Value, field: &str) -> Result<String, String> {
-    value
-        .as_text()
-        .map(str::to_owned)
-        .ok_or_else(|| format!("field '{field}' must be a text string"))
+/// Decodes a fixed-width 32-byte address.
+///
+/// A byte string of any other length is rejected rather than padded or
+/// truncated: an address of the wrong size is not a shorter or longer address,
+/// it is a different value.
+fn decode_address(value: &Value, field: &str) -> Result<Address, String> {
+    let bytes = value
+        .as_bytes()
+        .ok_or_else(|| format!("field '{field}' must be a byte string"))?;
+
+    let array: [u8; ADDRESS_LENGTH] = bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| format!("field '{field}' must be exactly {ADDRESS_LENGTH} bytes"))?;
+
+    Ok(Address::from_bytes(array))
 }
 
 fn decode_u64(value: &Value, field: &str) -> Result<u64, String> {
@@ -410,8 +422,8 @@ fn decode_transaction_value(value: &Value) -> Result<Transaction, String> {
     decode_schema_version(fields[0])?;
 
     let transaction = Transaction {
-        sender: decode_text(fields[1], "sender")?,
-        recipient: decode_text(fields[2], "recipient")?,
+        sender: decode_address(fields[1], "sender")?,
+        recipient: decode_address(fields[2], "recipient")?,
         amount: decode_u128(fields[3], "amount")?,
         nonce: decode_u64(fields[4], "nonce")?,
     };
@@ -478,8 +490,8 @@ mod tests {
 
     fn sample_transaction() -> Transaction {
         Transaction {
-            sender: "alice".to_owned(),
-            recipient: "bob".to_owned(),
+            sender: Address::from_bytes([1u8; 32]),
+            recipient: Address::from_bytes([2u8; 32]),
             amount: 100,
             nonce: 1,
         }
@@ -526,8 +538,14 @@ mod tests {
     fn transaction_value() -> Value {
         Value::Map(vec![
             (Value::from("schema_version"), Value::from(1u64)),
-            (Value::from("sender"), Value::from("alice")),
-            (Value::from("recipient"), Value::from("bob")),
+            (
+                Value::from("sender"),
+                Value::from(vec![1u8; ADDRESS_LENGTH]),
+            ),
+            (
+                Value::from("recipient"),
+                Value::from(vec![2u8; ADDRESS_LENGTH]),
+            ),
             (Value::from("amount"), Value::from(100u64)),
             (Value::from("nonce"), Value::from(1u64)),
         ])
@@ -564,8 +582,14 @@ mod tests {
     fn rejects_transaction_with_missing_field() {
         let value = Value::Map(vec![
             (Value::from("schema_version"), Value::from(1u64)),
-            (Value::from("sender"), Value::from("alice")),
-            (Value::from("recipient"), Value::from("bob")),
+            (
+                Value::from("sender"),
+                Value::from(vec![1u8; ADDRESS_LENGTH]),
+            ),
+            (
+                Value::from("recipient"),
+                Value::from(vec![2u8; ADDRESS_LENGTH]),
+            ),
             (Value::from("amount"), Value::from(100u64)),
         ]);
 
@@ -576,8 +600,14 @@ mod tests {
     fn rejects_transaction_with_duplicate_field() {
         let value = Value::Map(vec![
             (Value::from("schema_version"), Value::from(1u64)),
-            (Value::from("sender"), Value::from("alice")),
-            (Value::from("recipient"), Value::from("bob")),
+            (
+                Value::from("sender"),
+                Value::from(vec![1u8; ADDRESS_LENGTH]),
+            ),
+            (
+                Value::from("recipient"),
+                Value::from(vec![2u8; ADDRESS_LENGTH]),
+            ),
             (Value::from("amount"), Value::from(100u64)),
             (Value::from("nonce"), Value::from(1u64)),
             (Value::from("nonce"), Value::from(2u64)),
@@ -733,13 +763,37 @@ mod tests {
     }
 
     #[test]
-    fn rejects_transaction_sender_above_absolute_string_limit() {
-        let transaction = Transaction {
-            sender: "a".repeat(MAX_DECODE_STRING_BYTES + 1),
-            ..sample_transaction()
-        };
+    fn rejects_address_of_wrong_length() {
+        // A 31-byte sender must be refused rather than padded to 32: a short
+        // address is a different value, not a prefix of a longer one.
+        let mut value = transaction_value();
 
-        assert!(decode_transaction(&encode_transaction(&transaction).unwrap()).is_err());
+        if let Value::Map(fields) = &mut value {
+            for (key, field_value) in fields.iter_mut() {
+                if key.as_text() == Some("sender") {
+                    *field_value = Value::from(vec![7u8; ADDRESS_LENGTH - 1]);
+                }
+            }
+        }
+
+        assert!(decode_transaction(&encode_value(&value)).is_err());
+    }
+
+    #[test]
+    fn rejects_address_as_text() {
+        // The wire format is bytes. Accepting the `nova:...` spelling here would
+        // reintroduce two encodings of the same address.
+        let mut value = transaction_value();
+
+        if let Value::Map(fields) = &mut value {
+            for (key, field_value) in fields.iter_mut() {
+                if key.as_text() == Some("sender") {
+                    *field_value = Value::from("nova:alice");
+                }
+            }
+        }
+
+        assert!(decode_transaction(&encode_value(&value)).is_err());
     }
 
     #[test]

@@ -292,8 +292,8 @@ mod tests {
         let identity = Identity::from_secret_bytes([7u8; 32]);
 
         let transaction = Transaction {
-            sender: identity.address().to_string(),
-            recipient: "nova:test-recipient".to_owned(),
+            sender: identity.address(),
+            recipient: crate::identity::Address::from_bytes([9u8; 32]),
             amount: 100,
             nonce: 1,
         };
@@ -422,8 +422,8 @@ mod tests {
         let identity = Identity::from_secret_bytes([7u8; 32]);
 
         let transaction = Transaction {
-            sender: identity.address().to_string(),
-            recipient: "nova:test-recipient".to_owned(),
+            sender: identity.address(),
+            recipient: crate::identity::Address::from_bytes([9u8; 32]),
             amount: 100,
             nonce: 1,
         };

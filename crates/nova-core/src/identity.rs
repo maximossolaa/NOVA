@@ -105,7 +105,7 @@ impl PublicKey {
         &self.0
     }
 
-    /// Derives an experimental NOVA address from this public key.
+    /// Derives the experimental NOVA address from this public key.
     pub fn address(&self) -> Address {
         let mut hasher = Sha256::new();
 
@@ -115,7 +115,10 @@ impl PublicKey {
 
         let digest = hasher.finalize();
 
-        Address(format!("nova:{}", encode_hex(&digest)))
+        let mut bytes = [0u8; ADDRESS_LENGTH];
+        bytes.copy_from_slice(&digest);
+
+        Address(bytes)
     }
 
     /// Strictly verifies a domain-separated message signature.
@@ -155,22 +158,83 @@ impl Signature {
     }
 }
 
+/// Length of an address in bytes.
+///
+/// 32 bytes, not the 20 used by Bitcoin and Ethereum. Those two hashed the
+/// public key to shorten it; NOVA hashes it for cryptographic agility, so the
+/// address survives a change of signature scheme. ML-DSA public keys are 1312
+/// bytes or more, which an address that were the raw key could not absorb.
+/// With the size fixed at 32, 160-bit truncation would buy nothing.
+pub const ADDRESS_LENGTH: usize = 32;
+
+/// Textual prefix of an address.
+pub const ADDRESS_PREFIX: &str = "nova:";
+
 /// An experimental NOVA address.
 ///
+/// The address is the 32-byte digest of the public key, held as bytes rather
+/// than as text. Text is a presentation format: keeping it as the canonical
+/// value would mean validating it on every use and would let two spellings of
+/// the same address (uppercase, missing prefix) compare as different, which is
+/// how duplicate balances are born.
+///
 /// This representation is not a finalized network address format.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Address(String);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Address([u8; ADDRESS_LENGTH]);
 
 impl Address {
-    /// Returns the textual address representation.
-    pub fn as_str(&self) -> &str {
+    /// Builds an address from its raw bytes.
+    pub const fn from_bytes(bytes: [u8; ADDRESS_LENGTH]) -> Self {
+        Self(bytes)
+    }
+
+    /// Returns the raw address bytes.
+    pub fn as_bytes(&self) -> &[u8; ADDRESS_LENGTH] {
         &self.0
+    }
+
+    /// Parses an address from its textual form.
+    ///
+    /// Accepts exactly `nova:` followed by 64 lowercase hexadecimal digits.
+    /// Uppercase, a missing or wrong prefix, and any other length are rejected
+    /// rather than normalised: silently accepting `NOVA:AB..` would let two
+    /// inputs mean the same address while comparing as different.
+    pub fn parse(text: &str) -> Result<Self, IdentityError> {
+        let body = text
+            .strip_prefix(ADDRESS_PREFIX)
+            .ok_or(IdentityError::InvalidAddress)?;
+
+        if body.len() != ADDRESS_LENGTH * 2 {
+            return Err(IdentityError::InvalidAddress);
+        }
+
+        let mut bytes = [0u8; ADDRESS_LENGTH];
+
+        let (pairs, _) = body.as_bytes().as_chunks::<2>();
+
+        for (index, pair) in pairs.iter().enumerate() {
+            let high = decode_hex_digit(pair[0]).ok_or(IdentityError::InvalidAddress)?;
+            let low = decode_hex_digit(pair[1]).ok_or(IdentityError::InvalidAddress)?;
+
+            bytes[index] = (high << 4) | low;
+        }
+
+        Ok(Self(bytes))
     }
 }
 
 impl fmt::Display for Address {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(ADDRESS_PREFIX)?;
+        f.write_str(&encode_hex(&self.0))
+    }
+}
+
+impl std::str::FromStr for Address {
+    type Err = IdentityError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::parse(text)
     }
 }
 
@@ -179,6 +243,7 @@ impl fmt::Display for Address {
 pub enum IdentityError {
     RandomnessUnavailable,
     InvalidPublicKey,
+    InvalidAddress,
     SignatureVerificationFailed,
     MessageTooLarge,
 }
@@ -188,6 +253,7 @@ impl fmt::Display for IdentityError {
         let message = match self {
             Self::RandomnessUnavailable => "operating system could not provide secure randomness",
             Self::InvalidPublicKey => "invalid Ed25519 public key",
+            Self::InvalidAddress => "invalid NOVA address",
             Self::SignatureVerificationFailed => "Ed25519 signature verification failed",
             Self::MessageTooLarge => "message length cannot be represented by the signature format",
         };
@@ -213,6 +279,14 @@ fn signature_preimage(message: &[u8]) -> Result<Vec<u8>, IdentityError> {
     preimage.extend_from_slice(message);
 
     Ok(preimage)
+}
+
+fn decode_hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        _ => None,
+    }
 }
 
 fn encode_hex(bytes: &[u8]) -> String {
@@ -338,7 +412,111 @@ mod tests {
     fn address_uses_experimental_nova_prefix() {
         let identity = test_identity();
 
-        assert!(identity.address().as_str().starts_with("nova:"));
+        assert!(identity.address().to_string().starts_with("nova:"));
+    }
+
+    #[test]
+    fn address_is_thirty_two_bytes() {
+        let identity = test_identity();
+
+        assert_eq!(identity.address().as_bytes().len(), ADDRESS_LENGTH);
+        assert_eq!(ADDRESS_LENGTH, 32);
+    }
+
+    #[test]
+    fn address_text_round_trips() {
+        let identity = test_identity();
+        let address = identity.address();
+
+        let text = address.to_string();
+        let parsed = Address::parse(&text).unwrap();
+
+        assert_eq!(parsed, address);
+    }
+
+    #[test]
+    fn address_text_has_expected_length() {
+        let text = test_identity().address().to_string();
+
+        assert_eq!(text.len(), ADDRESS_PREFIX.len() + ADDRESS_LENGTH * 2);
+    }
+
+    #[test]
+    fn address_parser_rejects_uppercase() {
+        let text = test_identity().address().to_string().to_uppercase();
+
+        assert_eq!(Address::parse(&text), Err(IdentityError::InvalidAddress));
+    }
+
+    #[test]
+    fn address_parser_rejects_uppercase_hex_body() {
+        let address = test_identity().address().to_string();
+        let mixed = format!(
+            "{}{}",
+            ADDRESS_PREFIX,
+            address[ADDRESS_PREFIX.len()..].to_uppercase()
+        );
+
+        assert_eq!(Address::parse(&mixed), Err(IdentityError::InvalidAddress));
+    }
+
+    #[test]
+    fn address_parser_rejects_missing_prefix() {
+        let address = test_identity().address().to_string();
+        let body = &address[ADDRESS_PREFIX.len()..];
+
+        assert_eq!(Address::parse(body), Err(IdentityError::InvalidAddress));
+    }
+
+    #[test]
+    fn address_parser_rejects_wrong_length() {
+        for body in ["", "ab", &"a".repeat(62), &"a".repeat(66)] {
+            let text = format!("{ADDRESS_PREFIX}{body}");
+
+            assert_eq!(Address::parse(&text), Err(IdentityError::InvalidAddress));
+        }
+    }
+
+    #[test]
+    fn address_parser_rejects_non_hex_characters() {
+        let text = format!("{ADDRESS_PREFIX}{}", "z".repeat(ADDRESS_LENGTH * 2));
+
+        assert_eq!(Address::parse(&text), Err(IdentityError::InvalidAddress));
+    }
+
+    #[test]
+    fn address_parsing_is_the_inverse_of_display() {
+        // Two spellings of the same address must never compare as different, so
+        // the only accepted spelling is the one display produces.
+        for secret in [[0u8; 32], [1u8; 32], [255u8; 32]] {
+            let address = Identity::from_secret_bytes(secret).address();
+            let text = address.to_string();
+
+            assert_eq!(Address::parse(&text).unwrap(), address);
+            assert_eq!(
+                Address::parse(&text.to_uppercase()),
+                Err(IdentityError::InvalidAddress)
+            );
+        }
+    }
+
+    #[test]
+    fn address_from_bytes_round_trips() {
+        let address = test_identity().address();
+        let restored = Address::from_bytes(*address.as_bytes());
+
+        assert_eq!(restored, address);
+    }
+
+    #[test]
+    fn addresses_are_ordered_for_use_as_map_keys() {
+        let first = Identity::from_secret_bytes([1u8; 32]).address();
+        let second = Identity::from_secret_bytes([2u8; 32]).address();
+
+        let mut keys = [second, first];
+        keys.sort();
+
+        assert!(keys[0] <= keys[1]);
     }
 
     #[test]

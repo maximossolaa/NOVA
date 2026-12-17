@@ -3,14 +3,15 @@ use cbor2::Value;
 use nova_core::decoding::{
     decode_block, decode_block_with_limits, decode_transaction, decode_transaction_with_limits,
 };
+use nova_core::identity::Address;
 use nova_core::resource_limits::ResourceLimits;
 use nova_core::serialization::{encode_block, encode_transaction};
 use nova_core::{Block, BlockHeader, Transaction};
 
 fn sample_transaction() -> Transaction {
     Transaction {
-        sender: "alice".to_owned(),
-        recipient: "bob".to_owned(),
+        sender: Address::from_bytes([1u8; 32]),
+        recipient: Address::from_bytes([2u8; 32]),
         amount: 100,
         nonce: 1,
     }
@@ -265,14 +266,14 @@ fn block_with_multiple_transactions_round_trips() {
     block.transactions = vec![
         sample_transaction(),
         Transaction {
-            sender: "carol".to_owned(),
-            recipient: "dave".to_owned(),
+            sender: Address::from_bytes([3u8; 32]),
+            recipient: Address::from_bytes([4u8; 32]),
             amount: 500,
             nonce: 2,
         },
         Transaction {
-            sender: "eve".to_owned(),
-            recipient: "frank".to_owned(),
+            sender: Address::from_bytes([5u8; 32]),
+            recipient: Address::from_bytes([6u8; 32]),
             amount: 900,
             nonce: 3,
         },

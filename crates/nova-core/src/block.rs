@@ -177,6 +177,7 @@ pub fn block_hash(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::identity::Address;
     use crate::{BlockHeader, Transaction};
 
     const NETWORK: [u8; 32] = [7u8; 32];
@@ -202,8 +203,8 @@ mod tests {
                 timestamp_unix_seconds: timestamp,
             },
             transactions: vec![Transaction {
-                sender: "nova:alice".to_owned(),
-                recipient: "nova:bob".to_owned(),
+                sender: Address::from_bytes([1u8; 32]),
+                recipient: Address::from_bytes([2u8; 32]),
                 amount: 1,
                 nonce: 0,
             }],
