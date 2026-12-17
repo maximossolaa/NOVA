@@ -1,8 +1,9 @@
 # NOVA — Reaproveitar o que já foi testado: Bitcoin, Ethereum e Solana
 
 **Data:** 17/12/2026
-**Status:** análise. **Nada aqui é decisão.** Termina em recomendação marcada como
-recomendação.
+**Status:** a recomendação da §4 foi **aprovada pelo fundador em 17/12/2026** e está
+registrada em [`DECISIONS.md`](DECISIONS.md), linha "Consenso". O resto do documento
+continua sendo análise.
 
 **A pergunta:** em vez de inventar um mecanismo anti-concentração que já falhou duas vezes
 na simulação, por que não usar o que já roda e está testado há anos? O que Bitcoin,
@@ -164,6 +165,9 @@ Um operador grande e incompetente perde peso; um operador pequeno e competente m
 ---
 
 ## 4. A recomendação, e o que ela custa
+
+> **Aprovada em 17/12/2026.** Registrada em [`DECISIONS.md`](DECISIONS.md), linha
+> "Consenso". O texto abaixo fica como estava quando foi proposto.
 
 **Recomendação: usar o Gasper do Ethereum como base, com o Modelo C como camada de
 elegibilidade por desempenho em cima, e registrar explicitamente que a NOVA não tem teto
