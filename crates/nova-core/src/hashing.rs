@@ -30,7 +30,7 @@ pub enum HashDomain {
 pub const DOMAIN_FORMAT_VERSION: u16 = 1;
 
 /// Fixed-size 256-bit hash output.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Hash256(pub [u8; 32]);
 
 impl Hash256 {

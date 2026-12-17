@@ -11,6 +11,7 @@
 //! serialization are experimental and are not yet part of
 //! a finalized NOVA protocol specification.
 
+pub mod block;
 pub mod decoding;
 pub mod hashing;
 pub mod identity;
