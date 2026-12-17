@@ -303,10 +303,16 @@ essa ligação propaga lixo com latência.
   aceitou**. Bloco repetido não é reanunciado; bifurcação não custa a boa-fé do par;
   falha de disco não é culpa do par.
 
+- `transport.rs` — o transporte em TCP, feito para ser burro de propósito: não valida, não
+  relaya, não decide nada. `FrameReader` é o único lugar que sabe que um quadro pode chegar
+  em pedaços (TCP é fluxo, não fila de mensagens — o erro que funciona no localhost e falha
+  no primeiro link lento) e que o tamanho declarado é uma afirmação do par, checada antes
+  de reservar qualquer coisa. Há teste com socket real mandando um quadro byte a byte.
+
 **Ainda falta na etapa 6:**
 
-- **Transporte.** Não há socket, nem descoberta de pares, nem lista de sementes. TCP puro
-  ou QUIC é decisão em aberto, e criptografia de transporte também.
+- **Descoberta de pares.** Não há lista de sementes nem DHT. Um nó só conecta em quem alguém
+  digitar.
 - **Pedir o bloco que falta.** O `inventory` anuncia e o `getdata` pede, mas quem decide
   pedir ainda não existe: é a sincronização, e ela esbarra na etapa 7 (qual cadeia vale).
 - **Rate limit de verdade.** O orçamento por conexão existe; um limite por tempo não, e

@@ -30,6 +30,7 @@ pub mod signed_transaction_codec;
 pub mod state;
 pub mod state_root;
 pub mod store;
+pub mod transport;
 pub mod validation;
 
 use std::fmt;
