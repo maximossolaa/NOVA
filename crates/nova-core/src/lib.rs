@@ -22,6 +22,7 @@ pub mod signed_block;
 pub mod signed_transaction;
 pub mod signed_transaction_codec;
 pub mod state;
+pub mod validation;
 
 use std::fmt;
 
