@@ -24,6 +24,7 @@ pub mod signed_block_codec;
 pub mod signed_transaction;
 pub mod signed_transaction_codec;
 pub mod state;
+pub mod state_root;
 pub mod store;
 pub mod validation;
 
@@ -68,6 +69,8 @@ pub struct BlockHeader {
     pub height: u64,
     pub parent: Option<BlockHash>,
     pub merkle_root: [u8; 32],
+    /// Commitment to the account state **after** this block is applied.
+    pub state_root: [u8; 32],
     pub timestamp_unix_seconds: u64,
 }
 
@@ -174,6 +177,7 @@ mod tests {
                 height: 0,
                 parent: None,
                 merkle_root: [0u8; 32],
+                state_root: [0u8; 32],
                 timestamp_unix_seconds: 1,
             },
             transactions: vec![],
@@ -189,6 +193,7 @@ mod tests {
                 height: 1,
                 parent: None,
                 merkle_root: [0u8; 32],
+                state_root: [0u8; 32],
                 timestamp_unix_seconds: 2,
             },
             transactions: vec![],

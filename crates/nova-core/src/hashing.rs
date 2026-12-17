@@ -24,6 +24,11 @@ pub enum HashDomain {
     Transaction = 1,
     Block = 2,
     SignedTransaction = 3,
+    /// Account state commitment.
+    ///
+    /// Its own domain so that a state root can never be confused with a merkle
+    /// root or a block hash, even though all three are 32 bytes.
+    State = 4,
 }
 
 /// Experimental domain separation format version.

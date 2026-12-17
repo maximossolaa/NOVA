@@ -73,6 +73,7 @@ struct BlockWire<'a> {
     height: u64,
     parent: Option<ByteString<'a>>,
     merkle_root: ByteString<'a>,
+    state_root: ByteString<'a>,
     timestamp_unix_seconds: u64,
     transactions: Vec<TransactionWire<'a>>,
 }
@@ -121,6 +122,7 @@ pub fn encode_signed_block(signed: &SignedBlock) -> Result<Vec<u8>, String> {
                 .as_ref()
                 .map(|hash| ByteString(hash.as_bytes())),
             merkle_root: ByteString(&signed.block.header.merkle_root),
+            state_root: ByteString(&signed.block.header.state_root),
             timestamp_unix_seconds: signed.block.header.timestamp_unix_seconds,
             transactions: signed
                 .block
@@ -277,6 +279,8 @@ mod tests {
     use crate::hashing::HashAlgorithm;
     use crate::identity::{Address, Identity};
     use crate::merkle::merkle_root;
+    use crate::state::State;
+    use crate::state_root::state_root;
     use crate::{Block, BlockHeader, Transaction};
 
     const NETWORK: [u8; 32] = [8u8; 32];
@@ -292,6 +296,7 @@ mod tests {
                 height,
                 parent: (height > 0).then(|| BlockHash::from_bytes([6u8; 32])),
                 merkle_root: [0u8; 32],
+                state_root: [0u8; 32],
                 timestamp_unix_seconds: 1_700_000_000 + height,
             },
             transactions: vec![Transaction {
@@ -303,6 +308,7 @@ mod tests {
         };
 
         block.header.merkle_root = merkle_root(ALGORITHM, &block.transactions).unwrap();
+        block.header.state_root = state_root(ALGORITHM, &State::new()).unwrap();
 
         SignedBlock::sign(ALGORITHM, &identity(), NETWORK, block, None).unwrap()
     }
@@ -322,6 +328,7 @@ mod tests {
                 height: 1,
                 parent: Some(BlockHash::from_bytes([5u8; 32])),
                 merkle_root: [0u8; 32],
+                state_root: [0u8; 32],
                 timestamp_unix_seconds: 1_700_000_001,
             },
             transactions: vec![Transaction {

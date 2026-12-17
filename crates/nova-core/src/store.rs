@@ -387,6 +387,8 @@ mod tests {
     use crate::hashing::HashAlgorithm;
     use crate::identity::{Address, Identity};
     use crate::merkle::merkle_root;
+    use crate::state::State;
+    use crate::state_root::state_root;
     use crate::{Block, BlockHeader, Transaction};
 
     const NETWORK: [u8; 32] = [7u8; 32];
@@ -421,6 +423,7 @@ mod tests {
                 height,
                 parent: (height > 0).then(|| BlockHash::from_bytes([6u8; 32])),
                 merkle_root: [0u8; 32],
+                state_root: [0u8; 32],
                 timestamp_unix_seconds: 1_700_000_000 + height,
             },
             transactions: vec![Transaction {
@@ -432,6 +435,7 @@ mod tests {
         };
 
         block.header.merkle_root = merkle_root(ALGORITHM, &block.transactions).unwrap();
+        block.header.state_root = state_root(ALGORITHM, &State::new()).unwrap();
 
         SignedBlock::sign(ALGORITHM, &identity(), NETWORK, block, None).unwrap()
     }

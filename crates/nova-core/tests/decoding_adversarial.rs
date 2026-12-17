@@ -24,6 +24,7 @@ fn sample_block() -> Block {
             height: 1,
             parent: Some(BlockHash::from_bytes([3u8; 32])),
             merkle_root: [4u8; 32],
+            state_root: [5u8; 32],
             timestamp_unix_seconds: 1_700_000_000,
         },
         transactions: vec![sample_transaction()],
@@ -50,6 +51,7 @@ fn block_value(transactions: Vec<Value>) -> Value {
         (Value::from("height"), Value::from(1u64)),
         (Value::from("parent"), Value::Bytes(vec![3u8; 32])),
         (Value::from("merkle_root"), Value::Bytes(vec![4u8; 32])),
+        (Value::from("state_root"), Value::Bytes(vec![5u8; 32])),
         (
             Value::from("timestamp_unix_seconds"),
             Value::from(1_700_000_000u64),
@@ -189,6 +191,7 @@ fn rejects_block_with_invalid_schema_version() {
         (Value::from("height"), Value::from(1u64)),
         (Value::from("parent"), Value::Bytes(vec![3u8; 32])),
         (Value::from("merkle_root"), Value::Bytes(vec![4u8; 32])),
+        (Value::from("state_root"), Value::Bytes(vec![5u8; 32])),
         (
             Value::from("timestamp_unix_seconds"),
             Value::from(1_700_000_000u64),
@@ -217,6 +220,7 @@ fn rejects_block_with_missing_field() {
         (Value::from("height"), Value::from(1u64)),
         (Value::from("parent"), Value::Bytes(vec![3u8; 32])),
         (Value::from("merkle_root"), Value::Bytes(vec![4u8; 32])),
+        (Value::from("state_root"), Value::Bytes(vec![5u8; 32])),
         (Value::from("transactions"), Value::Array(vec![])),
     ]);
 
@@ -297,6 +301,7 @@ fn empty_genesis_block_is_accepted() {
             height: 0,
             parent: None,
             merkle_root: [0u8; 32],
+            state_root: [0u8; 32],
             timestamp_unix_seconds: 1_700_000_000,
         },
         transactions: vec![],

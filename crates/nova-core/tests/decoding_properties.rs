@@ -46,6 +46,7 @@ fn block_strategy() -> impl Strategy<Value = Block> {
                     height: height.max(1),
                     parent: Some(BlockHash::from_bytes(parent)),
                     merkle_root,
+                    state_root: merkle_root,
                     timestamp_unix_seconds: timestamp,
                 },
                 transactions,

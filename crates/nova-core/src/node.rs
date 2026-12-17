@@ -347,6 +347,8 @@ mod tests {
     use crate::identity::{Address, Identity};
     use crate::merkle::merkle_root;
     use crate::signed_block::SingleProducerAuthority;
+    use crate::state::State;
+    use crate::state_root::state_root;
     use crate::store::StoreError;
     use crate::{Block, BlockHeader, Transaction};
     use std::cell::RefCell;
@@ -370,27 +372,57 @@ mod tests {
                 height,
                 parent,
                 merkle_root: [0u8; 32],
+                state_root: [0u8; 32],
                 timestamp_unix_seconds: 1_700_000_000 + height,
             },
             transactions,
         };
         block.header.merkle_root = merkle_root(ALGORITHM, &block.transactions).unwrap();
+        block.header.state_root = state_root(ALGORITHM, &State::new()).unwrap();
         block
     }
 
-    /// A genesis with one transaction, funded from outside.
+    /// The state a test chain starts from: one account, credited from outside.
     ///
     /// No state change can create money yet — issuance does not exist — so the
-    /// test node is built with the sender already credited. That is the same
-    /// hole a real genesis has to fill, and it is not filled here.
+    /// funding is a genesis allocation rather than a transaction. A real genesis
+    /// would carry this allocation in its own commitment; here it is a helper,
+    /// which is exactly the gap `docs/EMISSAO.md` describes.
+    fn genesis_state() -> State {
+        let mut state = State::new();
+        state.credit(address(1), 1_000_000).unwrap();
+        state
+    }
+
+    /// A block whose header commits to the state it actually produces.
+    ///
+    /// Builds the header from the state the block leaves behind, rather than
+    /// from a guess: the state root is the thing being tested, so a fixture that
+    /// hard-codes it would test nothing.
+    fn block_after(
+        height: u64,
+        parent: Option<BlockHash>,
+        state_before: &State,
+        transactions: Vec<Transaction>,
+    ) -> Block {
+        let mut next = state_before.clone();
+        next.apply_block(&transactions).unwrap();
+
+        let mut candidate = block(height, parent, transactions);
+        candidate.header.state_root = state_root(ALGORITHM, &next).unwrap();
+
+        candidate
+    }
+
     fn genesis() -> SignedBlock {
         SignedBlock::sign(
             ALGORITHM,
             &identity(),
             NETWORK,
-            block(
+            block_after(
                 0,
                 None,
+                &genesis_state(),
                 vec![Transaction {
                     sender: address(1),
                     recipient: address(2),
@@ -403,10 +435,10 @@ mod tests {
         .unwrap()
     }
 
-    /// A node whose empty state already funds `address(1)`.
+    /// A node whose state already holds the genesis allocation.
     fn funded_node() -> Node<MemoryStore, SingleProducerAuthority> {
         let mut node = Node::new(MemoryStore::new(), authority(), ALGORITHM, NETWORK);
-        node.state.credit(address(1), 1_000_000).unwrap();
+        node.state = genesis_state();
         node
     }
 
@@ -416,6 +448,24 @@ mod tests {
             &identity(),
             NETWORK,
             block(height, Some(parent), transactions),
+            Some(parent),
+        )
+        .unwrap()
+    }
+
+    /// A child of `parent` that commits to the state it produces, starting from
+    /// the state `state_before`.
+    fn child_after(
+        parent: BlockHash,
+        height: u64,
+        state_before: &State,
+        transactions: Vec<Transaction>,
+    ) -> SignedBlock {
+        SignedBlock::sign(
+            ALGORITHM,
+            &identity(),
+            NETWORK,
+            block_after(height, Some(parent), state_before, transactions),
             Some(parent),
         )
         .unwrap()
@@ -533,9 +583,10 @@ mod tests {
         let genesis_hash = genesis.block_hash(ALGORITHM).unwrap();
         node.accept_block(genesis).unwrap();
 
-        let second = child(
+        let second = child_after(
             genesis_hash,
             1,
+            node.state(),
             vec![Transaction {
                 sender: address(2),
                 recipient: address(3),
@@ -599,19 +650,34 @@ mod tests {
         let genesis_hash = genesis.block_hash(ALGORITHM).unwrap();
         node.accept_block(genesis).unwrap();
 
-        // Spends money the sender does not have.
-        let bad = child(
+        // The header commits to a state this block does not produce: the state
+        // root is the root of the state *before* it, not after.
+        let mut bad = child(
             genesis_hash,
             1,
             vec![Transaction {
-                sender: address(9),
+                sender: address(2),
                 recipient: address(3),
                 amount: 400,
                 nonce: 1,
             }],
         );
+        bad.block.header.state_root = state_root(ALGORITHM, node.state()).unwrap();
+        bad = SignedBlock::sign(
+            ALGORITHM,
+            &identity(),
+            NETWORK,
+            bad.block,
+            Some(genesis_hash),
+        )
+        .unwrap();
 
-        assert!(matches!(node.accept_block(bad), Err(NodeError::Invalid(_))));
+        assert!(matches!(
+            node.accept_block(bad),
+            Err(NodeError::Invalid(
+                BlockValidationError::StateRootMismatch { .. }
+            ))
+        ));
         assert_eq!(node.tip(), Some(genesis_hash));
         assert_eq!(node.height(), 1);
     }
@@ -638,17 +704,16 @@ mod tests {
 
     #[test]
     fn rebuilds_the_chain_from_the_store() {
-        let store = MemoryStore::new();
-        let mut node = Node::new(store, authority(), ALGORITHM, NETWORK);
-        node.state.credit(address(1), 1_000_000).unwrap();
+        let mut node = funded_node();
 
         let genesis = genesis();
         let genesis_hash = genesis.block_hash(ALGORITHM).unwrap();
         node.accept_block(genesis).unwrap();
 
-        let second = child(
+        let second = child_after(
             genesis_hash,
             1,
+            node.state(),
             vec![Transaction {
                 sender: address(2),
                 recipient: address(3),
@@ -665,7 +730,8 @@ mod tests {
         // that no state transition ever created — issuance does not exist. So the
         // rebuild fails, and it *should*: a node that could rebuild this chain
         // would be a node that invents the funding. This is the exact gap a real
-        // genesis has to close.
+        // genesis has to close, and the next commit closes it by carrying the
+        // initial allocation in the genesis commitment.
         let store = std::mem::take(&mut node.store);
 
         assert!(matches!(
@@ -680,18 +746,17 @@ mod tests {
 
     #[test]
     fn rebuilding_detects_a_gap_in_the_chain() {
-        let store = MemoryStore::new();
-        let mut node = Node::new(store, authority(), ALGORITHM, NETWORK);
-        node.state.credit(address(1), 1_000_000).unwrap();
+        let mut node = funded_node();
 
         let genesis = genesis();
         let genesis_hash = genesis.block_hash(ALGORITHM).unwrap();
         node.accept_block(genesis).unwrap();
 
         // A block at height 2 with nothing at height 1.
-        let orphan = child(
+        let orphan = child_after(
             genesis_hash,
             2,
+            node.state(),
             vec![Transaction {
                 sender: address(2),
                 recipient: address(3),
@@ -718,24 +783,32 @@ mod tests {
     fn rebuilding_detects_a_block_that_does_not_validate() {
         // The store holds a block that is well-formed bytes but invalid against
         // the state before it. A node that trusted the store would run on it.
-        let store = MemoryStore::new();
-        let mut node = Node::new(store, authority(), ALGORITHM, NETWORK);
-        node.state.credit(address(1), 1_000_000).unwrap();
+        let mut node = funded_node();
 
         let genesis = genesis();
         let genesis_hash = genesis.block_hash(ALGORITHM).unwrap();
         node.accept_block(genesis).unwrap();
 
-        let bad = child(
+        // A block whose header commits to a state it does not produce.
+        let mut bad = child(
             genesis_hash,
             1,
             vec![Transaction {
-                sender: address(9),
+                sender: address(2),
                 recipient: address(3),
                 amount: 1,
                 nonce: 1,
             }],
         );
+        bad.block.header.state_root = state_root(ALGORITHM, node.state()).unwrap();
+        bad = SignedBlock::sign(
+            ALGORITHM,
+            &identity(),
+            NETWORK,
+            bad.block,
+            Some(genesis_hash),
+        )
+        .unwrap();
         let bad_hash = bad.block_hash(ALGORITHM).unwrap();
         node.store.append(bad_hash, &bad, 1).unwrap();
 

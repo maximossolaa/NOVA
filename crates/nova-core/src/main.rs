@@ -6,6 +6,7 @@ fn main() {
             height: 0,
             parent: None,
             merkle_root: [0u8; 32],
+            state_root: [0u8; 32],
             timestamp_unix_seconds: 0,
         },
         transactions: Vec::new(),

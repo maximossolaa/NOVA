@@ -29,6 +29,7 @@ use crate::hashing::HashAlgorithm;
 use crate::merkle::{merkle_root, MerkleError};
 use crate::signed_block::{BlockAuthority, SignedBlock, SignedBlockError};
 use crate::state::{State, StateError};
+use crate::state_root::{state_root, StateRootError};
 use crate::Block;
 
 /// Errors produced while validating a block for a chain.
@@ -52,10 +53,24 @@ pub enum BlockValidationError {
     },
     /// The header's merkle root does not match the body.
     MerkleRootMismatch,
+    /// The header's state root does not match the state the block produces.
+    ///
+    /// This is the check that makes "the state after this block" a claim the
+    /// block makes and a verifier can test, instead of something each node
+    /// derives and hopes matches. Without it, two nodes can hold different
+    /// states after the same block and neither can tell.
+    StateRootMismatch {
+        /// The root the header claims.
+        claimed: [u8; 32],
+        /// The root the block actually produces.
+        actual: [u8; 32],
+    },
     /// The block could not be hashed.
     BlockHash(BlockHashError),
     /// The merkle tree could not be built.
     Merkle(MerkleError),
+    /// The state commitment could not be computed.
+    StateRoot(StateRootError),
     /// The signature or the authority check failed.
     Signature(SignedBlockError),
     /// A transaction could not be applied.
@@ -79,8 +94,22 @@ impl fmt::Display for BlockValidationError {
             Self::MerkleRootMismatch => {
                 f.write_str("block header merkle root does not match the body")
             }
+            Self::StateRootMismatch { claimed, actual } => write!(
+                f,
+                "block header state root does not match the state the block produces \
+                 (claimed {claimed}, actual {actual})",
+                claimed = claimed
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>(),
+                actual = actual
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>(),
+            ),
             Self::BlockHash(error) => write!(f, "block hashing failed: {error}"),
             Self::Merkle(error) => write!(f, "block merkle root failed: {error}"),
+            Self::StateRoot(error) => write!(f, "block state root failed: {error}"),
             Self::Signature(error) => write!(f, "block signature or authority failed: {error}"),
             Self::State(error) => write!(f, "block state transition failed: {error}"),
         }
@@ -99,6 +128,9 @@ pub struct ValidatedBlock {
     pub hash: BlockHash,
     /// The merkle root the header committed to.
     pub merkle_root: [u8; 32],
+    /// The state root the header committed to, which the block was verified to
+    /// produce.
+    pub state_root: [u8; 32],
     /// The state after applying every transaction, in order.
     pub state: State,
 }
@@ -168,9 +200,26 @@ pub fn validate_block<A: BlockAuthority>(
             .map_err(BlockValidationError::State)?;
     }
 
+    // 7. The state the block produces must be the state it committed to.
+    //
+    //    The order matters and is not an optimisation: the root is compared
+    //    *after* the transactions apply, so a block whose transactions are
+    //    invalid is rejected for that reason rather than for a root it could
+    //    never have produced. A verifier that has to recompute the state anyway
+    //    cannot avoid that work, so there is nothing to gain by checking first.
+    let produced_root = state_root(algorithm, &next).map_err(BlockValidationError::StateRoot)?;
+
+    if produced_root != signed.block.header.state_root {
+        return Err(BlockValidationError::StateRootMismatch {
+            claimed: signed.block.header.state_root,
+            actual: produced_root,
+        });
+    }
+
     Ok(ValidatedBlock {
         hash,
         merkle_root: body_root,
+        state_root: produced_root,
         state: next,
     })
 }
@@ -257,21 +306,40 @@ mod tests {
         state
     }
 
+    /// The state after the valid genesis block: address 1 paid 100 to address 2.
+    fn state_after_genesis() -> State {
+        let mut state = funded_state();
+        state.apply_block(&[transfer(1, 2, 100, 1)]).unwrap();
+        state
+    }
+
     fn block_at(height: u64, transactions: Vec<Transaction>) -> Block {
         Block {
             header: BlockHeader {
                 height,
                 parent: (height > 0).then(|| BlockHash::from_bytes([6u8; 32])),
                 merkle_root: [0u8; 32],
+                state_root: [0u8; 32],
                 timestamp_unix_seconds: 1_700_000_000 + height,
             },
             transactions,
         }
     }
 
-    /// Builds a block whose header carries the true merkle root, and signs it.
-    fn signed_block(mut block: Block, parent: Option<BlockHash>, signer: &Identity) -> SignedBlock {
+    /// Builds a block whose header carries the true merkle root and the true
+    /// state root for the state it leaves behind, and signs it.
+    fn signed_block(
+        mut block: Block,
+        parent: Option<BlockHash>,
+        state_before: &State,
+        signer: &Identity,
+    ) -> SignedBlock {
+        let mut next = state_before.clone();
+        next.apply_block(&block.transactions).unwrap();
+
         block.header.merkle_root = merkle_root(ALGORITHM, &block.transactions).unwrap();
+        block.header.state_root = state_root(ALGORITHM, &next).unwrap();
+
         SignedBlock::sign(ALGORITHM, signer, NETWORK, block, parent).unwrap()
     }
 
@@ -287,6 +355,7 @@ mod tests {
                 }],
             ),
             None,
+            &funded_state(),
             &identity(),
         )
     }
@@ -421,7 +490,15 @@ mod tests {
 
     #[test]
     fn rejects_a_block_whose_transactions_cannot_apply() {
-        let signed = signed_block(block_at(0, vec![transfer(9, 2, 100, 1)]), None, &identity());
+        // The block claims a state root computed over the transactions it
+        // carries, so the state check is what fails — not the root.
+        let mut candidate = block_at(0, vec![transfer(9, 2, 100, 1)]);
+        let mut imagined = State::new();
+        imagined.credit(address(9), 1_000).unwrap();
+        imagined.apply_block(&candidate.transactions).unwrap();
+        candidate.header.merkle_root = merkle_root(ALGORITHM, &candidate.transactions).unwrap();
+        candidate.header.state_root = state_root(ALGORITHM, &imagined).unwrap();
+        let signed = SignedBlock::sign(ALGORITHM, &identity(), NETWORK, candidate, None).unwrap();
 
         assert!(matches!(
             validate_block(
@@ -486,6 +563,7 @@ mod tests {
         let second = signed_block(
             block_at(1, vec![transfer(2, 3, 40, 1)]),
             Some(genesis_hash),
+            &state_after_genesis(),
             &identity(),
         );
 
@@ -513,6 +591,7 @@ mod tests {
         let second = signed_block(
             block_at(1, vec![transfer(2, 3, 40, 1)]),
             Some(BlockHash::from_bytes([9u8; 32])),
+            &state_after_genesis(),
             &identity(),
         );
 
@@ -542,6 +621,7 @@ mod tests {
         let second = signed_block(
             block_at(1, vec![transfer(2, 3, 40, 1)]),
             Some(BlockHash::from_bytes([9u8; 32])),
+            &state_after_genesis(),
             &identity(),
         );
 

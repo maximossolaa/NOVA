@@ -349,6 +349,7 @@ mod tests {
                 height,
                 parent: (height > 0).then(|| BlockHash::from_bytes([6u8; 32])),
                 merkle_root: [0u8; 32],
+                state_root: [0u8; 32],
                 timestamp_unix_seconds: timestamp,
             },
             transactions: vec![Transaction {

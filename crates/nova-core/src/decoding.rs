@@ -26,6 +26,7 @@ const BLOCK_FIELDS: &[&str] = &[
     "height",
     "parent",
     "merkle_root",
+    "state_root",
     "timestamp_unix_seconds",
     "transactions",
 ];
@@ -478,9 +479,11 @@ fn decode_block_value(value: &Value, limits: &ResourceLimits) -> Result<Block, S
 
     let merkle_root = decode_hash_bytes(fields[3], "merkle_root")?;
 
-    let timestamp_unix_seconds = decode_u64(fields[4], "timestamp_unix_seconds")?;
+    let state_root = decode_hash_bytes(fields[4], "state_root")?;
 
-    let transaction_values = fields[5]
+    let timestamp_unix_seconds = decode_u64(fields[5], "timestamp_unix_seconds")?;
+
+    let transaction_values = fields[6]
         .as_array()
         .ok_or_else(|| "field 'transactions' must be a CBOR array".to_owned())?;
 
@@ -499,6 +502,7 @@ fn decode_block_value(value: &Value, limits: &ResourceLimits) -> Result<Block, S
             height,
             parent,
             merkle_root,
+            state_root,
             timestamp_unix_seconds,
         },
         transactions,
@@ -532,6 +536,7 @@ mod tests {
                 height: 1,
                 parent: Some(BlockHash::from_bytes([3u8; 32])),
                 merkle_root: [4u8; 32],
+                state_root: [5u8; 32],
                 timestamp_unix_seconds: 1_700_000_000,
             },
             transactions: vec![sample_transaction()],

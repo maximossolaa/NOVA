@@ -121,6 +121,7 @@ pub fn encode_block(block: &Block) -> Result<Vec<u8>, String> {
             .as_ref()
             .map(|hash| ByteString(hash.as_bytes())),
         merkle_root: ByteString(&block.header.merkle_root),
+        state_root: ByteString(&block.header.state_root),
         timestamp_unix_seconds: block.header.timestamp_unix_seconds,
         transactions,
     };
@@ -246,6 +247,7 @@ struct BlockWire<'a> {
     // could carry any string as its parent could claim any ancestry.
     parent: Option<ByteString<'a>>,
     merkle_root: ByteString<'a>,
+    state_root: ByteString<'a>,
     timestamp_unix_seconds: u64,
     transactions: Vec<TransactionWire<'a>>,
 }
@@ -278,6 +280,7 @@ mod tests {
                 height: 0,
                 parent: None,
                 merkle_root: [0u8; 32],
+                state_root: [0u8; 32],
                 timestamp_unix_seconds: 1,
             },
             transactions: vec![sample_transaction()],
@@ -398,11 +401,13 @@ mod tests {
         // (length first, then bytewise), which is why `parent` sorts before
         // `merkle_root` and `timestamp_unix_seconds` sorts last.
         let expected = concat!(
-            "a6",
+            "a7",
             "66686569676874",
             "00",
             "66706172656e74",
             "f6",
+            "6a73746174655f726f6f74",
+            "58200000000000000000000000000000000000000000000000000000000000000000",
             "6b6d65726b6c655f726f6f74",
             "58200000000000000000000000000000000000000000000000000000000000000000",
             "6c7472616e73616374696f6e73",

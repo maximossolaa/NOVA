@@ -116,6 +116,7 @@ const MAX_HEADER_PREIMAGE_BYTES: usize = 1024;
 /// HAS_PARENT                     (u8: 0 or 1)
 /// PARENT_HASH                    (32 bytes, only when HAS_PARENT = 1)
 /// MERKLE_ROOT                    (32 bytes)
+/// STATE_ROOT                     (32 bytes)
 /// TIMESTAMP_UNIX_SECONDS         (u64)
 /// TRANSACTION_COUNT              (u64)
 /// ```
@@ -157,6 +158,7 @@ pub fn block_header_preimage(
     }
 
     preimage.extend_from_slice(merkle_root);
+    preimage.extend_from_slice(&block.header.state_root);
     preimage.extend_from_slice(&block.header.timestamp_unix_seconds.to_be_bytes());
     preimage.extend_from_slice(&transaction_count.to_be_bytes());
 
@@ -223,6 +225,7 @@ mod tests {
                 height,
                 parent: None,
                 merkle_root: MERKLE,
+                state_root: MERKLE,
                 timestamp_unix_seconds: timestamp,
             },
             transactions: Vec::new(),
@@ -235,6 +238,7 @@ mod tests {
                 height,
                 parent: None,
                 merkle_root: MERKLE,
+                state_root: MERKLE,
                 timestamp_unix_seconds: timestamp,
             },
             transactions: vec![Transaction {
