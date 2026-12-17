@@ -17,6 +17,7 @@ pub mod genesis;
 pub mod hashing;
 pub mod identity;
 pub mod merkle;
+pub mod multisig;
 pub mod node;
 pub mod p2p;
 pub mod relay;
