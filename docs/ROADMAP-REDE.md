@@ -38,14 +38,20 @@ que não podem ser validados por quem recebe.
 | 2. Bloco assinado | **Feito** — `signed_block.rs`, com `BlockAuthority` plugável |
 | 3. Estado (saldos + nonce) | **Feito** — `state.rs`, esparso, aritmética checada |
 | 4. Validação de estado | **Feito** — `validation.rs`, em ordem de custo, com cadeia |
-| 5. Armazenamento | **Falta** |
+| 5. Armazenamento | **Feito** — `store.rs` + `signed_block_codec.rs` |
 | 6. P2P de blocos | **Falta** |
 | 7. Consenso | Parâmetros abertos; o encaixe (`BlockAuthority`) existe |
 
-Testes: 308 no workspace. `fmt` e `clippy -D warnings` limpos.
+Testes: 331 no workspace. `fmt` e `clippy -D warnings` limpos.
 
-**Lacuna conhecida:** `BlockHeader` não carrega a raiz de Merkle, então
-`validation.rs` a recebe como parâmetro. É o próximo item de formato a mudar.
+**Lacuna fechada em 17/12/2026:** `BlockHeader` agora carrega `merkle_root: [u8; 32]`
+e `parent: Option<BlockHash>`; `validate_block` deixou de receber a raiz como
+parâmetro e a lê do header. `previous_block_id: Option<String>` não existe mais —
+um bloco que carrega texto como pai pode reivindicar qualquer ancestralidade.
+
+**Lacuna nova, registrada e não fechada:** o armazenamento guarda um bloco por
+arquivo e não tem compactação nem índice reverso (hash → altura). Serve para o
+protótipo; um nó real precisa de um banco. O ponto de troca é `BlockStore`.
 
 ---
 
@@ -221,3 +227,65 @@ formato com versão nova, e destrava a etapa 5 sem depender de nada.
 (`BlockAuthority`) já existe e não bloqueia nada.
 
 Nada nesta página é decisão. A ordem é recomendação.
+
+---
+
+## 8. Etapa 5 — Armazenamento persistente (feito)
+
+**O que resolve:** sem isso, reiniciar o nó apaga a cadeia. É a etapa que separa
+"protótipo que roda uma vez" de "nó".
+
+**A regra que manda em tudo:** o pior caso tem que ser *bloco em disco mas fora da
+cadeia*, nunca o contrário. O bloco é gravado e sincronizado antes de qualquer índice
+apontar para ele; o índice por altura vem depois. Um crash no meio deixa um bloco órfão,
+que é inofensivo — o inverso deixaria a cadeia apontando para bytes que não existem.
+
+**Layout:**
+
+```
+blocks/<hex do hash>.block    o bloco assinado, CBOR determinístico
+index/<altura em hex>         o hash do bloco naquela altura
+meta/tip                      hash do topo atual
+meta/genesis                  hash do bloco gênese
+```
+
+**Por que um arquivo por bloco e não um banco:** nenhuma dependência nova, conteúdo
+inspecionável com um editor hexadecimal, e corrupção custa um bloco em vez do acervo
+inteiro. A fronteira é `BlockStore`; trocar por um banco é substituir a implementação,
+não reescrever quem a usa.
+
+**Escrita:** create + write + `sync_all` + rename. Um leitor nunca vê um arquivo pela
+metade, e um nome de arquivo existente é sempre um arquivo completo.
+
+**O que ainda falta nesta etapa, e não está resolvido:**
+
+- **Compactação.** Nada apaga bloco antigo. Um nó real não guarda tudo para sempre.
+- **Índice reverso** (hash → altura). Hoje se acha um bloco pelo hash, mas não se sabe
+  a altura dele sem varrer o índice.
+- **Prova de que o bloco gravado é o bloco validado.** O store grava o que recebe. A
+  ligação entre "validado" e "gravado" é responsabilidade de quem chama, e ainda não há
+  um `Node` que faça essa ligação. É o primeiro item da etapa 6.
+- **Um bloco por arquivo não escala** para milhões de blocos num diretório só; alguns
+  sistemas de arquivos degradam com muitos arquivos irmãos.
+
+---
+
+## 9. Próximo passo — Etapa 6, P2P de blocos
+
+O que a etapa 6 precisa, e o que já existe para ela:
+
+| Precisa | Já existe |
+|---|---|
+| Identificar um bloco na rede | `BlockHash` |
+| Recusar bloco inválido antes de propagar | `validate_block` |
+| Recusar bloco de outra rede | `network_id` no hash e na assinatura |
+| Guardar o que chegou | `BlockStore` |
+| Recusar bloco já conhecido | `BlockStore::contains` |
+| Recusar bloco de produtor sem autoridade | `BlockAuthority` |
+| Escolher a cadeia mais pesada | **Não existe** — é a etapa 7 |
+| Saber qual é o topo da cadeia | `BlockStore::tip` |
+| Limitar o que um par manda | **Não existe** — precisa de limites por par |
+
+**A ordem dentro da etapa 6:** primeiro a ligação validar→gravar (um `Node` mínimo que
+recebe um bloco, valida, grava e recusa o resto), depois o transporte. Transporte sem
+essa ligação propaga lixo com latência.
