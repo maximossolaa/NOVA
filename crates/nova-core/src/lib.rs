@@ -1,15 +1,22 @@
 //! Experimental foundational types for NOVA.
 //!
-//! This crate provides foundational data structures,
-//! experimental cryptographic hashing, deterministic serialization,
-//! decoding, Ed25519 identity support and signed transactions.
+//! This crate provides foundational data structures, experimental cryptographic
+//! hashing, deterministic serialization and decoding, Ed25519 identity, signed
+//! transactions, account state, persistent block storage, block validation, a
+//! minimal node, peer messages and a TCP transport.
 //!
-//! Balances, networking, mining, staking, and consensus
-//! are not implemented.
+//! **What is not implemented:** consensus (no fork choice, no finality, no
+//! staking), peer discovery, fees, and issuance.
 //!
-//! Cryptographic hashing, identity, signed transactions and
-//! serialization are experimental and are not yet part of
-//! a finalized NOVA protocol specification.
+//! **One gap is a security gap, not a missing feature.** `Block.transactions`
+//! carries unsigned [`Transaction`] values: a block's producer can move any
+//! balance without the owner signing anything. [`signed_transaction`] exists and
+//! is tested, but is not yet carried in a block. Until it is, the only thing
+//! protecting a balance is the honesty of the producer. See
+//! `docs/REVISAO-PROFUNDA-2026-12-17b.md` §2.
+//!
+//! Everything here is experimental and is not part of a finalized NOVA protocol
+//! specification.
 
 pub mod block;
 pub mod decoding;

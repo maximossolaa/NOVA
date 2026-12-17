@@ -694,6 +694,7 @@ pub fn classify_refusal(error: &BlockValidationError) -> Refusal {
         BlockValidationError::BlockHash(_) => Refusal::PeerFault,
         BlockValidationError::Merkle(_) => Refusal::PeerFault,
         BlockValidationError::StateRoot(_) => Refusal::PeerFault,
+        BlockValidationError::HeightMismatch { .. } => Refusal::PeerFault,
         BlockValidationError::ParentMismatch { .. } => Refusal::NotTheirFault,
     }
 }

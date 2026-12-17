@@ -30,7 +30,6 @@ use crate::merkle::{merkle_root, MerkleError};
 use crate::signed_block::{BlockAuthority, SignedBlock, SignedBlockError};
 use crate::state::{State, StateError};
 use crate::state_root::{state_root, StateRootError};
-use crate::Block;
 
 /// Errors produced while validating a block for a chain.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +43,19 @@ pub enum BlockValidationError {
     },
     /// The block's own structure is invalid.
     InvalidStructure(String),
+    /// The block claims a height that does not follow its parent.
+    ///
+    /// Without this check the height is a number a producer chooses: the parent
+    /// link is verified, so a block genuinely extends the tip, but nothing would
+    /// stop it claiming height 9000 on top of height 3. The store indexes by
+    /// height, so the first consequence is a chain whose index has a hole; the
+    /// second is two nodes disagreeing about how long the chain is.
+    HeightMismatch {
+        /// The height the parent implies.
+        expected: u64,
+        /// The height the block claims.
+        claimed: u64,
+    },
     /// The block does not extend the expected parent.
     ParentMismatch {
         /// The parent the chain expects.
@@ -95,6 +107,10 @@ impl fmt::Display for BlockValidationError {
             Self::ParentMismatch { expected, claimed } => write!(
                 f,
                 "block parent mismatch: expected {expected:?}, claimed {claimed:?}"
+            ),
+            Self::HeightMismatch { expected, claimed } => write!(
+                f,
+                "block height mismatch: parent implies {expected}, block claims {claimed}"
             ),
             Self::MerkleRootMismatch => {
                 f.write_str("block header merkle root does not match the body")
@@ -204,7 +220,7 @@ pub fn validate_block<A: BlockAuthority>(
     //    its body is the initial allocation, not a list of transfers. There is no
     //    sender to debit because there is no earlier state to debit from. Every
     //    other block must move balance that already exists.
-    let next = if signed.block.header.parent.is_none() {
+    let next = if crate::node::is_genesis(&signed.block) {
         crate::genesis::Genesis::new(
             signed
                 .block
@@ -298,19 +314,12 @@ pub fn block_identity(
     crate::block::block_hash_from_body(algorithm, network_id, &signed.block, signed.parent)
 }
 
-/// Builds the header fields a block would carry, for use in tests and tooling.
-///
-/// Kept here rather than in `block.rs` so that the block module stays free of
-/// any notion of chain context.
-pub fn block_transaction_count(block: &Block) -> usize {
-    block.transactions.len()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::identity::{Address, Identity};
     use crate::signed_block::{AcceptAllAuthority, SingleProducerAuthority};
+    use crate::Block;
     use crate::{BlockHeader, Transaction};
 
     const NETWORK: [u8; 32] = [5u8; 32];
@@ -701,11 +710,5 @@ mod tests {
         let signed = valid_genesis();
         let identity_hash = block_identity(ALGORITHM, &NETWORK, &signed).unwrap();
         assert_eq!(identity_hash, signed.block_hash(ALGORITHM).unwrap());
-    }
-
-    #[test]
-    fn transaction_count_is_reported() {
-        let signed = valid_genesis();
-        assert_eq!(block_transaction_count(&signed.block), 1);
     }
 }

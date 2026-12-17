@@ -302,7 +302,7 @@ impl<S: BlockStoreLike, A: BlockAuthority> Node<S, A> {
         // list of transfers, so it is checked as one. Doing this before the tip
         // check and before validation means a genesis that allocates something
         // other than what its header says never reaches the store.
-        if parent.is_none() {
+        if is_genesis(&signed.block) {
             check_genesis(&signed, self.algorithm, self.genesis_cap).map_err(NodeError::Genesis)?;
         }
 
@@ -452,6 +452,16 @@ impl<S: BlockStoreLike, A: BlockAuthority> Node<S, A> {
 /// This is a reading, not a decision. Who is allocated what is nobody's answer
 /// yet; this only says that whatever a genesis carries is the thing the chain
 /// starts from, and that it must match the state root in the genesis header.
+/// True when the block is the genesis.
+///
+/// The single place that answers it. The rule used to be written in three
+/// modules with two different tests — `height == 0` here, `parent.is_none()` in
+/// `validation.rs` — and two spellings of one rule are two rules that will
+/// disagree the first time someone adds a way to build a block.
+pub fn is_genesis(block: &crate::Block) -> bool {
+    block.header.parent.is_none()
+}
+
 fn genesis_allocation(signed: &SignedBlock) -> Result<Genesis, GenesisError> {
     let allocations = signed
         .block

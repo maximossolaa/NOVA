@@ -40,6 +40,32 @@ A NOVA é uma iniciativa de pesquisa e desenvolvimento de uma infraestrutura mon
 - Benefícios econômicos não devem comprar controle ilimitado de consenso ou governança.
 - Participantes podem apresentar sugestões e aconselhamento; isso não equivale a autoridade para impor decisões.
 
+### O que existe em código (núcleo Rust)
+
+O repositório faz mais do que este README dizia até 17/12/2026. Em
+[`crates/nova-core`](crates/nova-core) existem, com 429 testes, `fmt` e `clippy -D warnings`
+limpos:
+
+- **Formato de bloco** com hash real, árvore de Merkle no corpo, `state_root` comprometendo
+  o estado resultante e assinatura Ed25519 com rede no domínio.
+- **Estado de contas** (saldo e nonce), aplicação atômica por bloco, compromisso
+  determinístico do estado.
+- **Gênese que carrega a alocação inicial**: o nó reconstrói a cadeia e o estado a partir do
+  próprio store, sem que ninguém lhe diga qual é o estado.
+- **Armazenamento persistente** com ordem de gravação à prova de queda (bloco durável antes
+  do índice).
+- **Validação em ordem de custo** e nó mínimo que aceita, grava e recusa.
+- **P2P experimental**: mensagens com handshake que recusa outra rede na primeira mensagem,
+  limites por par, transporte TCP, e um relay que só repassa o que este nó aceitou.
+
+**O que não existe:** consenso (sem escolha de cadeia, sem finalidade, sem stake),
+descoberta de pares, taxas, emissão.
+
+> **Lacuna de segurança declarada:** as transações dentro de um bloco **não são assinadas**
+> nesta versão. Quem produz o bloco pode mover qualquer saldo sem que o dono assine nada. A
+> única coisa que protege o registro hoje é a honestidade do produtor. Análise e correção
+> proposta em [`docs/REVISAO-PROFUNDA-2026-12-17b.md`](docs/REVISAO-PROFUNDA-2026-12-17b.md) §2.
+
 ### Pendências técnicas importantes
 - Mecanismo concreto de consenso híbrido e finalidade.
 - Política monetária completa e parâmetros de emissão.
