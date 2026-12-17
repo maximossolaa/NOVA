@@ -23,6 +23,7 @@ pub enum HashAlgorithm {
 pub enum HashDomain {
     Transaction = 1,
     Block = 2,
+    SignedTransaction = 3,
 }
 
 /// Experimental domain separation format version.
@@ -258,6 +259,13 @@ mod tests {
     }
 
     #[test]
+    fn signed_transaction_domain_uses_identifier_three() {
+        assert_eq!(HashDomain::Transaction as u16, 1);
+        assert_eq!(HashDomain::Block as u16, 2);
+        assert_eq!(HashDomain::SignedTransaction as u16, 3);
+    }
+
+    #[test]
     fn domain_preimage_has_expected_structure() {
         let preimage = build_domain_preimage(HashDomain::Transaction, b"abc").unwrap();
 
@@ -325,6 +333,16 @@ mod tests {
         let block = build_domain_preimage(HashDomain::Block, b"same").unwrap();
 
         assert_ne!(transaction, block);
+    }
+
+    #[test]
+    fn signed_transaction_domain_differs_from_transaction_domain() {
+        let transaction = build_domain_preimage(HashDomain::Transaction, b"same").unwrap();
+
+        let signed_transaction =
+            build_domain_preimage(HashDomain::SignedTransaction, b"same").unwrap();
+
+        assert_ne!(transaction, signed_transaction);
     }
 
     #[test]
