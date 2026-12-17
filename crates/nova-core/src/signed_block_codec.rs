@@ -148,9 +148,21 @@ pub fn encode_signed_block(signed: &SignedBlock) -> Result<Vec<u8>, String> {
 /// does not hold is not a block, and handing one back would push the check onto
 /// every caller.
 pub fn decode_signed_block(bytes: &[u8]) -> Result<SignedBlock, String> {
-    let limits = limits();
+    decode_signed_block_with_limits(bytes, &limits())
+}
 
-    let value: Value = decode_deterministic_cbor_with_limits(bytes, &limits)?;
+/// Decodes a signed block under limits chosen by the caller.
+///
+/// The limits a store uses when reading its own disk and the limits a peer is
+/// allowed when sending a block are not the same thing: a node should keep its
+/// own blocks whatever size it once accepted, and should not let a stranger
+/// dictate how much memory to spend. The format is identical; only the budget
+/// differs, which is why this is a parameter and not a second decoder.
+pub fn decode_signed_block_with_limits(
+    bytes: &[u8],
+    limits: &ResourceLimits,
+) -> Result<SignedBlock, String> {
+    let value: Value = decode_deterministic_cbor_with_limits(bytes, limits)?;
 
     let fields = extract_fields(&value)?;
 
@@ -185,7 +197,7 @@ pub fn decode_signed_block(bytes: &[u8]) -> Result<SignedBlock, String> {
     // has exactly one decoder. Two decoders for one format is two chances to
     // disagree about what a block is.
     let block_bytes = cbor2::to_canonical_vec(block_value).map_err(codec_error)?;
-    let block = decode_block_with_limits(&block_bytes, &limits).map_err(codec_error)?;
+    let block = decode_block_with_limits(&block_bytes, limits).map_err(codec_error)?;
 
     let signed = SignedBlock {
         block,

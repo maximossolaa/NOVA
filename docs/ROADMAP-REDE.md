@@ -39,10 +39,11 @@ que não podem ser validados por quem recebe.
 | 3. Estado (saldos + nonce) | **Feito** — `state.rs`, esparso, aritmética checada |
 | 4. Validação de estado | **Feito** — `validation.rs`, em ordem de custo, com cadeia |
 | 5. Armazenamento | **Feito** — `store.rs` + `signed_block_codec.rs` |
-| 6. P2P de blocos | **Falta** |
+| 5b. Gênese (alocação inicial) | **Feito** — `genesis.rs`; o nó reconstrói a cadeia do próprio store |
+| 6. P2P de blocos | **Feito no protocolo, falta o transporte** — `p2p.rs` (mensagens, handshake, limites) + `relay.rs` (validar antes de propagar) |
 | 7. Consenso | Parâmetros abertos; o encaixe (`BlockAuthority`) existe |
 
-Testes: 331 no workspace. `fmt` e `clippy -D warnings` limpos.
+Testes: 406 no workspace. `fmt` e `clippy -D warnings` limpos.
 
 **Lacuna fechada em 17/12/2026:** `BlockHeader` agora carrega `merkle_root: [u8; 32]`
 e `parent: Option<BlockHash>`; `validate_block` deixou de receber a raiz como
@@ -289,3 +290,23 @@ O que a etapa 6 precisa, e o que já existe para ela:
 **A ordem dentro da etapa 6:** primeiro a ligação validar→gravar (um `Node` mínimo que
 recebe um bloco, valida, grava e recusa o resto), depois o transporte. Transporte sem
 essa ligação propaga lixo com latência.
+
+**Feito em 17/12/2026:** a ligação existe (`node.rs`) e a camada de mensagens também:
+
+- `p2p.rs` — mensagens (`version`, `verack`, `inventory`, `getdata`, `block`), enquadramento
+  com tamanho declarado antes do corpo, handshake que recusa outra rede na **primeira**
+  mensagem, limites por par (`ResourceLimits::for_peer`, menores que os do próprio nó) e
+  um orçamento de blocos por conexão. `PeerConnection` é máquina de estados sobre bytes,
+  não socket: o transporte continua sendo decisão em aberto.
+- `relay.rs` — a regra que evita o amplificador: **um bloco só é repassado se este nó o
+  aceitou**. Bloco repetido não é reanunciado; bifurcação não custa a boa-fé do par;
+  falha de disco não é culpa do par.
+
+**Ainda falta na etapa 6:**
+
+- **Transporte.** Não há socket, nem descoberta de pares, nem lista de sementes. TCP puro
+  ou QUIC é decisão em aberto, e criptografia de transporte também.
+- **Pedir o bloco que falta.** O `inventory` anuncia e o `getdata` pede, mas quem decide
+  pedir ainda não existe: é a sincronização, e ela esbarra na etapa 7 (qual cadeia vale).
+- **Rate limit de verdade.** O orçamento por conexão existe; um limite por tempo não, e
+  sem relógio não dá para impor.

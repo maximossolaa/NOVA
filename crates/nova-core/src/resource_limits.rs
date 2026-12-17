@@ -30,6 +30,24 @@ pub struct ResourceLimits {
     pub max_collection_items: usize,
 }
 
+impl ResourceLimits {
+    /// The budget a peer's message gets.
+    ///
+    /// Deliberately far below what this node accepts from its own disk: a
+    /// stranger's block is not worth the memory this node would spend on its own.
+    /// Small enough that a hundred peers sending at once still fit, large enough
+    /// for a block with a few thousand transactions.
+    pub fn for_peer() -> Self {
+        Self {
+            max_cbor_bytes: 4 * 1024 * 1024,
+            max_transactions_per_block: 16_384,
+            max_string_bytes: 64 * 1024,
+            max_cbor_depth: 32,
+            max_collection_items: 200_000,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResourceLimitError {
     CborTooLarge {

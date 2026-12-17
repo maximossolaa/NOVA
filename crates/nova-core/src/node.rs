@@ -240,6 +240,25 @@ impl<S: BlockStoreLike, A: BlockAuthority> Node<S, A> {
         self.genesis_cap
     }
 
+    /// The hash algorithm this node uses.
+    pub fn algorithm(&self) -> HashAlgorithm {
+        self.algorithm
+    }
+
+    /// The store behind this node.
+    pub fn store(&self) -> &S {
+        &self.store
+    }
+
+    /// The store behind this node, mutably.
+    ///
+    /// Exposed for tests that need a store that fails on purpose. A caller using
+    /// this to write blocks directly would bypass every check this module exists
+    /// for, so it is not the way to add a block: [`Self::accept_block`] is.
+    pub fn store_mut(&mut self) -> &mut S {
+        &mut self.store
+    }
+
     /// The current tip.
     pub fn tip(&self) -> Option<BlockHash> {
         self.tip

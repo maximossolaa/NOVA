@@ -18,6 +18,8 @@ pub mod hashing;
 pub mod identity;
 pub mod merkle;
 pub mod node;
+pub mod p2p;
+pub mod relay;
 pub mod resource_limits;
 pub mod serialization;
 pub mod signed_block;
