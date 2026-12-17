@@ -221,7 +221,8 @@ mod tests {
         Block {
             header: BlockHeader {
                 height,
-                previous_block_id: None,
+                parent: None,
+                merkle_root: MERKLE,
                 timestamp_unix_seconds: timestamp,
             },
             transactions: Vec::new(),
@@ -232,7 +233,8 @@ mod tests {
         Block {
             header: BlockHeader {
                 height,
-                previous_block_id: None,
+                parent: None,
+                merkle_root: MERKLE,
                 timestamp_unix_seconds: timestamp,
             },
             transactions: vec![Transaction {

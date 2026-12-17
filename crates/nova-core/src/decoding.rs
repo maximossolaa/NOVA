@@ -5,6 +5,7 @@
 
 use cbor2::Value;
 
+use crate::block::BlockHash;
 use crate::identity::{Address, ADDRESS_LENGTH};
 use crate::resource_limits::ResourceLimits;
 use crate::serialization::decode_deterministic_cbor_with_limits;
@@ -23,7 +24,8 @@ const TRANSACTION_FIELDS: &[&str] = &["schema_version", "sender", "recipient", "
 const BLOCK_FIELDS: &[&str] = &[
     "schema_version",
     "height",
-    "previous_block_id",
+    "parent",
+    "merkle_root",
     "timestamp_unix_seconds",
     "transactions",
 ];
@@ -404,6 +406,36 @@ fn decode_address(value: &Value, field: &str) -> Result<Address, String> {
     Ok(Address::from_bytes(array))
 }
 
+/// Decodes a 32-byte hash field, rejecting any other length.
+///
+/// Same reasoning as [`decode_address`]: a hash of the wrong size is a
+/// different value, not a shorter or longer one.
+fn decode_hash_bytes(value: &Value, field: &str) -> Result<[u8; 32], String> {
+    let bytes = value
+        .as_bytes()
+        .ok_or_else(|| format!("field '{field}' must be a byte string"))?;
+
+    bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| format!("field '{field}' must be exactly 32 bytes"))
+}
+
+/// Decodes the optional parent hash.
+///
+/// `null` means "no parent", which is only valid for a genesis block; the block
+/// structure check enforces that. Text is rejected: a parent is a hash, and a
+/// block that could carry any string as its parent could claim any ancestry.
+fn decode_parent(value: &Value) -> Result<Option<BlockHash>, String> {
+    match value {
+        Value::Null => Ok(None),
+        Value::Bytes(_) => {
+            decode_hash_bytes(value, "parent").map(|bytes| Some(BlockHash::from_bytes(bytes)))
+        }
+        _ => Err("field 'parent' must be a 32-byte byte string or null".to_owned()),
+    }
+}
+
 fn decode_u64(value: &Value, field: &str) -> Result<u64, String> {
     let integer = value
         .as_integer()
@@ -442,17 +474,13 @@ fn decode_block_value(value: &Value, limits: &ResourceLimits) -> Result<Block, S
 
     let height = decode_u64(fields[1], "height")?;
 
-    let previous_block_id = match fields[2] {
-        Value::Null => None,
-        Value::Text(value) => Some(value.clone()),
-        _ => {
-            return Err("field 'previous_block_id' must be text or null".to_owned());
-        }
-    };
+    let parent = decode_parent(fields[2])?;
 
-    let timestamp_unix_seconds = decode_u64(fields[3], "timestamp_unix_seconds")?;
+    let merkle_root = decode_hash_bytes(fields[3], "merkle_root")?;
 
-    let transaction_values = fields[4]
+    let timestamp_unix_seconds = decode_u64(fields[4], "timestamp_unix_seconds")?;
+
+    let transaction_values = fields[5]
         .as_array()
         .ok_or_else(|| "field 'transactions' must be a CBOR array".to_owned())?;
 
@@ -469,7 +497,8 @@ fn decode_block_value(value: &Value, limits: &ResourceLimits) -> Result<Block, S
     let block = Block {
         header: BlockHeader {
             height,
-            previous_block_id,
+            parent,
+            merkle_root,
             timestamp_unix_seconds,
         },
         transactions,
@@ -501,7 +530,8 @@ mod tests {
         Block {
             header: BlockHeader {
                 height: 1,
-                previous_block_id: Some("parent-001".to_owned()),
+                parent: Some(BlockHash::from_bytes([3u8; 32])),
+                merkle_root: [4u8; 32],
                 timestamp_unix_seconds: 1_700_000_000,
             },
             transactions: vec![sample_transaction()],
@@ -526,7 +556,8 @@ mod tests {
         Value::Map(vec![
             (Value::from("schema_version"), Value::from(1u64)),
             (Value::from("height"), Value::from(1u64)),
-            (Value::from("previous_block_id"), Value::Null),
+            (Value::from("parent"), Value::Null),
+            (Value::from("merkle_root"), Value::Bytes(vec![4u8; 32])),
             (
                 Value::from("timestamp_unix_seconds"),
                 Value::from(1_700_000_000u64),
@@ -666,7 +697,8 @@ mod tests {
         let value = Value::Map(vec![
             (Value::from("schema_version"), Value::from(1u64)),
             (Value::from("height"), Value::from(1u64)),
-            (Value::from("previous_block_id"), Value::from("parent-001")),
+            (Value::from("parent"), Value::Bytes(vec![3u8; 32])),
+            (Value::from("merkle_root"), Value::Bytes(vec![4u8; 32])),
             (
                 Value::from("timestamp_unix_seconds"),
                 Value::from(1_700_000_000u64),

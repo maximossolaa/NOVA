@@ -1,3 +1,4 @@
+use nova_core::block::BlockHash;
 use nova_core::decoding::{
     decode_block, decode_block_with_limits, decode_transaction, decode_transaction_with_limits,
 };
@@ -34,18 +35,22 @@ fn transaction_strategy() -> impl Strategy<Value = Transaction> {
 fn block_strategy() -> impl Strategy<Value = Block> {
     (
         any::<u64>(),
-        "[a-z]{1,32}",
+        prop::array::uniform32(any::<u8>()),
+        prop::array::uniform32(any::<u8>()),
         any::<u64>(),
         prop::collection::vec(transaction_strategy(), 0..8),
     )
-        .prop_map(|(height, parent, timestamp, transactions)| Block {
-            header: BlockHeader {
-                height: height.max(1),
-                previous_block_id: Some(parent),
-                timestamp_unix_seconds: timestamp,
+        .prop_map(
+            |(height, parent, merkle_root, timestamp, transactions)| Block {
+                header: BlockHeader {
+                    height: height.max(1),
+                    parent: Some(BlockHash::from_bytes(parent)),
+                    merkle_root,
+                    timestamp_unix_seconds: timestamp,
+                },
+                transactions,
             },
-            transactions,
-        })
+        )
 }
 
 fn test_limits() -> ResourceLimits {

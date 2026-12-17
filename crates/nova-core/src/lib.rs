@@ -26,6 +26,7 @@ pub mod validation;
 
 use std::fmt;
 
+use crate::block::BlockHash;
 use crate::identity::Address;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,11 +51,20 @@ impl Transaction {
     }
 }
 
-/// Opaque parent reference; it is not a cryptographic hash yet.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A block header.
+///
+/// Every field here is committed to by the block hash, and the parent and the
+/// merkle root are typed rather than free-form: a header that carried its parent
+/// as a display string could claim to extend a block it does not extend, and one
+/// that carried no root could commit to a body it does not describe.
+///
+/// The presence of the parent is the presence of the value: a genesis block has
+/// `None`, and any block above height zero must have `Some`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlockHeader {
     pub height: u64,
-    pub previous_block_id: Option<String>,
+    pub parent: Option<BlockHash>,
+    pub merkle_root: [u8; 32],
     pub timestamp_unix_seconds: u64,
 }
 
@@ -66,13 +76,10 @@ pub struct Block {
 
 impl Block {
     pub fn validate_structure(&self) -> Result<(), ValidationError> {
-        match (self.header.height, &self.header.previous_block_id) {
+        match (self.header.height, self.header.parent) {
             (0, None) => {}
             (0, Some(_)) => return Err(ValidationError::GenesisHasParent),
             (_, None) => return Err(ValidationError::MissingParent),
-            (_, Some(parent)) if parent.trim().is_empty() => {
-                return Err(ValidationError::EmptyParentId);
-            }
             _ => {}
         }
 
@@ -90,7 +97,6 @@ pub enum ValidationError {
     ZeroAmount,
     GenesisHasParent,
     MissingParent,
-    EmptyParentId,
 }
 
 impl fmt::Display for ValidationError {
@@ -100,7 +106,6 @@ impl fmt::Display for ValidationError {
             Self::ZeroAmount => "transaction amount must be greater than zero",
             Self::GenesisHasParent => "genesis block cannot have a parent",
             Self::MissingParent => "non-genesis block must reference a parent",
-            Self::EmptyParentId => "parent block reference cannot be empty",
         };
 
         f.write_str(message)
@@ -164,7 +169,8 @@ mod tests {
         let block = Block {
             header: BlockHeader {
                 height: 0,
-                previous_block_id: None,
+                parent: None,
+                merkle_root: [0u8; 32],
                 timestamp_unix_seconds: 1,
             },
             transactions: vec![],
@@ -178,7 +184,8 @@ mod tests {
         let block = Block {
             header: BlockHeader {
                 height: 1,
-                previous_block_id: None,
+                parent: None,
+                merkle_root: [0u8; 32],
                 timestamp_unix_seconds: 2,
             },
             transactions: vec![],

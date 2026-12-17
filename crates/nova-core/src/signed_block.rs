@@ -347,10 +347,8 @@ mod tests {
         Block {
             header: BlockHeader {
                 height,
-                // The structure validator still requires a non-empty parent id
-                // for any height above zero. The hash uses the `BlockHash`
-                // passed to `sign`, not this string.
-                previous_block_id: (height > 0).then(|| "parent".to_string()),
+                parent: (height > 0).then(|| BlockHash::from_bytes([6u8; 32])),
+                merkle_root: [0u8; 32],
                 timestamp_unix_seconds: timestamp,
             },
             transactions: vec![Transaction {

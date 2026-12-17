@@ -16,6 +16,12 @@ const MAX_BIGNUM_BYTES: u64 = 16;
 pub struct ResourceLimits {
     pub max_cbor_bytes: usize,
     pub max_transactions_per_block: usize,
+    /// Maximum byte length of a text string in a CBOR document.
+    ///
+    /// No current NOVA wire object carries free-form text — addresses, hashes
+    /// and keys are all fixed-width byte strings — but the deterministic CBOR
+    /// scanner still enforces this on any text it encounters, so a future field
+    /// cannot arrive without a bound.
     pub max_string_bytes: usize,
     pub max_cbor_depth: usize,
 
@@ -26,11 +32,27 @@ pub struct ResourceLimits {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResourceLimitError {
-    CborTooLarge { actual: usize, maximum: usize },
-    TooManyTransactions { actual: usize, maximum: usize },
-    StringTooLarge { actual: usize, maximum: usize },
-    CborTooDeep { actual: usize, maximum: usize },
-    CollectionTooLarge { actual: u64, maximum: usize },
+    CborTooLarge {
+        actual: usize,
+        maximum: usize,
+    },
+    TooManyTransactions {
+        actual: usize,
+        maximum: usize,
+    },
+    /// A text string exceeded [`ResourceLimits::max_string_bytes`].
+    StringTooLarge {
+        actual: usize,
+        maximum: usize,
+    },
+    CborTooDeep {
+        actual: usize,
+        maximum: usize,
+    },
+    CollectionTooLarge {
+        actual: u64,
+        maximum: usize,
+    },
     InvalidCborStructure,
 }
 
@@ -88,25 +110,8 @@ impl ResourceLimits {
             });
         }
 
-        if let Some(parent) = &block.header.previous_block_id {
-            self.validate_string(parent)?;
-        }
-
         for transaction in &block.transactions {
             self.validate_transaction(transaction)?;
-        }
-
-        Ok(())
-    }
-
-    fn validate_string(&self, value: &str) -> Result<(), ResourceLimitError> {
-        let actual = value.len();
-
-        if actual > self.max_string_bytes {
-            return Err(ResourceLimitError::StringTooLarge {
-                actual,
-                maximum: self.max_string_bytes,
-            });
         }
 
         Ok(())
@@ -148,6 +153,9 @@ fn read_argument(
 }
 
 /// Skip a byte or text string payload after checking its size.
+///
+/// `max_string_bytes` bounds both: a byte string is not more trustworthy than a
+/// text string just because it is bytes.
 fn skip_payload(
     bytes: &[u8],
     position: &mut usize,
@@ -434,7 +442,8 @@ mod tests {
         Block {
             header: BlockHeader {
                 height: 0,
-                previous_block_id: None,
+                parent: None,
+                merkle_root: [0u8; 32],
                 timestamp_unix_seconds: 1,
             },
             transactions: vec![sample_transaction()],

@@ -1,5 +1,6 @@
 use cbor2::Value;
 
+use nova_core::block::BlockHash;
 use nova_core::decoding::{
     decode_block, decode_block_with_limits, decode_transaction, decode_transaction_with_limits,
 };
@@ -21,7 +22,8 @@ fn sample_block() -> Block {
     Block {
         header: BlockHeader {
             height: 1,
-            previous_block_id: Some("parent-001".to_owned()),
+            parent: Some(BlockHash::from_bytes([3u8; 32])),
+            merkle_root: [4u8; 32],
             timestamp_unix_seconds: 1_700_000_000,
         },
         transactions: vec![sample_transaction()],
@@ -46,7 +48,8 @@ fn block_value(transactions: Vec<Value>) -> Value {
     Value::Map(vec![
         (Value::from("schema_version"), Value::from(1u64)),
         (Value::from("height"), Value::from(1u64)),
-        (Value::from("previous_block_id"), Value::from("parent-001")),
+        (Value::from("parent"), Value::Bytes(vec![3u8; 32])),
+        (Value::from("merkle_root"), Value::Bytes(vec![4u8; 32])),
         (
             Value::from("timestamp_unix_seconds"),
             Value::from(1_700_000_000u64),
@@ -184,7 +187,8 @@ fn rejects_block_with_invalid_schema_version() {
     let value = Value::Map(vec![
         (Value::from("schema_version"), Value::from(99u64)),
         (Value::from("height"), Value::from(1u64)),
-        (Value::from("previous_block_id"), Value::from("parent-001")),
+        (Value::from("parent"), Value::Bytes(vec![3u8; 32])),
+        (Value::from("merkle_root"), Value::Bytes(vec![4u8; 32])),
         (
             Value::from("timestamp_unix_seconds"),
             Value::from(1_700_000_000u64),
@@ -211,7 +215,8 @@ fn rejects_block_with_missing_field() {
     let value = Value::Map(vec![
         (Value::from("schema_version"), Value::from(1u64)),
         (Value::from("height"), Value::from(1u64)),
-        (Value::from("previous_block_id"), Value::from("parent-001")),
+        (Value::from("parent"), Value::Bytes(vec![3u8; 32])),
+        (Value::from("merkle_root"), Value::Bytes(vec![4u8; 32])),
         (Value::from("transactions"), Value::Array(vec![])),
     ]);
 
@@ -290,7 +295,8 @@ fn empty_genesis_block_is_accepted() {
     let block = Block {
         header: BlockHeader {
             height: 0,
-            previous_block_id: None,
+            parent: None,
+            merkle_root: [0u8; 32],
             timestamp_unix_seconds: 1_700_000_000,
         },
         transactions: vec![],

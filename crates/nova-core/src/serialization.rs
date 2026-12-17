@@ -110,7 +110,12 @@ pub fn encode_block(block: &Block) -> Result<Vec<u8>, String> {
     let wire = BlockWire {
         schema_version: SCHEMA_VERSION,
         height: block.header.height,
-        previous_block_id: &block.header.previous_block_id,
+        parent: block
+            .header
+            .parent
+            .as_ref()
+            .map(|hash| ByteString(hash.as_bytes())),
+        merkle_root: ByteString(&block.header.merkle_root),
         timestamp_unix_seconds: block.header.timestamp_unix_seconds,
         transactions,
     };
@@ -232,7 +237,10 @@ struct TransactionWire<'a> {
 struct BlockWire<'a> {
     schema_version: u64,
     height: u64,
-    previous_block_id: &'a Option<String>,
+    // Raw 32-byte hash or null, never text: a parent is a hash, and a block that
+    // could carry any string as its parent could claim any ancestry.
+    parent: Option<ByteString<'a>>,
+    merkle_root: ByteString<'a>,
     timestamp_unix_seconds: u64,
     transactions: Vec<TransactionWire<'a>>,
 }
@@ -263,7 +271,8 @@ mod tests {
         Block {
             header: BlockHeader {
                 height: 0,
-                previous_block_id: None,
+                parent: None,
+                merkle_root: [0u8; 32],
                 timestamp_unix_seconds: 1,
             },
             transactions: vec![sample_transaction()],
@@ -379,10 +388,18 @@ mod tests {
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
 
+        // The header now carries the parent as a typed hash or null, and the
+        // merkle root as a byte string. Map keys are in canonical order
+        // (length first, then bytewise), which is why `parent` sorts before
+        // `merkle_root` and `timestamp_unix_seconds` sorts last.
         let expected = concat!(
-            "a5",
+            "a6",
             "66686569676874",
             "00",
+            "66706172656e74",
+            "f6",
+            "6b6d65726b6c655f726f6f74",
+            "58200000000000000000000000000000000000000000000000000000000000000000",
             "6c7472616e73616374696f6e73",
             "81",
             "a5",
@@ -398,8 +415,6 @@ mod tests {
             "01",
             "6e736368656d615f76657273696f6e",
             "01",
-            "7170726576696f75735f626c6f636b5f6964",
-            "f6",
             "7674696d657374616d705f756e69785f7365636f6e6473",
             "01"
         );
@@ -827,23 +842,12 @@ mod tests {
     }
 
     #[test]
-    fn limited_block_hash_rejects_oversized_parent_reference() {
-        let mut block = sample_block();
-        block.header.height = 1;
-        block.header.previous_block_id = Some("p".repeat(33));
-
-        let limits = test_limits(10_000);
-
-        let result = hash_block_cbor_with_limits(&block, HashAlgorithm::Blake3, &limits);
-
-        assert!(result.unwrap_err().contains("StringTooLarge"));
-    }
-
-    #[test]
     fn limited_block_hash_rejects_invalid_structure() {
+        // A block above height zero with no parent is not a block: there is
+        // nothing for it to extend, and the type says so.
         let mut block = sample_block();
         block.header.height = 1;
-        block.header.previous_block_id = None;
+        block.header.parent = None;
 
         let limits = test_limits(10_000);
 

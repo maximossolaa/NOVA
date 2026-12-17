@@ -108,18 +108,15 @@ pub struct ValidatedBlock {
 /// `expected_parent` is the hash of the block being extended, or `None` when
 /// this must be a genesis block.
 ///
-/// `header_merkle_root` is the root the header committed to. It is passed in
-/// because the current `BlockHeader` does not carry it yet — the field is
-/// displayed nowhere and stored nowhere. Passing it makes the check real today
-/// and makes the caller's obligation explicit: whoever decodes a block must
-/// supply the root from the same bytes it decoded the header from.
+/// The merkle root is read from the header: the header carries it, and the
+/// block hash commits to it, so a header that states a root its body does not
+/// produce is rejected here rather than trusted.
 pub fn validate_block<A: BlockAuthority>(
     algorithm: HashAlgorithm,
     network_id: &[u8; 32],
     state: &State,
     signed: &SignedBlock,
     expected_parent: Option<BlockHash>,
-    header_merkle_root: &[u8; 32],
     authority: &A,
 ) -> Result<ValidatedBlock, BlockValidationError> {
     // 0. Network. A block from another network is not a block for this chain,
@@ -152,7 +149,7 @@ pub fn validate_block<A: BlockAuthority>(
     let body_root =
         merkle_root(algorithm, &signed.block.transactions).map_err(BlockValidationError::Merkle)?;
 
-    if body_root != *header_merkle_root {
+    if body_root != signed.block.header.merkle_root {
         return Err(BlockValidationError::MerkleRootMismatch);
     }
 
@@ -186,21 +183,20 @@ pub fn validate_chain<A: BlockAuthority>(
     algorithm: HashAlgorithm,
     network_id: &[u8; 32],
     state: &State,
-    blocks: &[(SignedBlock, [u8; 32])],
+    blocks: &[SignedBlock],
     expected_parent: Option<BlockHash>,
     authority: &A,
 ) -> Result<(State, Option<BlockHash>), (usize, BlockValidationError)> {
     let mut current_state = state.clone();
     let mut parent = expected_parent;
 
-    for (index, (signed, header_root)) in blocks.iter().enumerate() {
+    for (index, signed) in blocks.iter().enumerate() {
         let validated = validate_block(
             algorithm,
             network_id,
             &current_state,
             signed,
             parent,
-            header_root,
             authority,
         )
         .map_err(|error| (index, error))?;
@@ -240,6 +236,7 @@ mod tests {
     use crate::{BlockHeader, Transaction};
 
     const NETWORK: [u8; 32] = [5u8; 32];
+    const OTHER_NETWORK: [u8; 32] = [6u8; 32];
     const ALGORITHM: HashAlgorithm = HashAlgorithm::Blake3;
 
     fn address(byte: u8) -> Address {
@@ -264,26 +261,22 @@ mod tests {
         Block {
             header: BlockHeader {
                 height,
-                previous_block_id: (height > 0).then(|| "parent".to_string()),
+                parent: (height > 0).then(|| BlockHash::from_bytes([6u8; 32])),
+                merkle_root: [0u8; 32],
                 timestamp_unix_seconds: 1_700_000_000 + height,
             },
             transactions,
         }
     }
 
-    /// Signs a block and returns it with the merkle root its header commits to.
-    fn signed_with_root(
-        block: Block,
-        parent: Option<BlockHash>,
-        signer: &Identity,
-    ) -> (SignedBlock, [u8; 32]) {
-        let root = merkle_root(ALGORITHM, &block.transactions).unwrap();
-        let signed = SignedBlock::sign(ALGORITHM, signer, NETWORK, block, parent).unwrap();
-        (signed, root)
+    /// Builds a block whose header carries the true merkle root, and signs it.
+    fn signed_block(mut block: Block, parent: Option<BlockHash>, signer: &Identity) -> SignedBlock {
+        block.header.merkle_root = merkle_root(ALGORITHM, &block.transactions).unwrap();
+        SignedBlock::sign(ALGORITHM, signer, NETWORK, block, parent).unwrap()
     }
 
-    fn valid_genesis() -> (SignedBlock, [u8; 32]) {
-        signed_with_root(
+    fn valid_genesis() -> SignedBlock {
+        signed_block(
             block_at(
                 0,
                 vec![Transaction {
@@ -298,28 +291,36 @@ mod tests {
         )
     }
 
+    fn transfer(sender: u8, recipient: u8, amount: u128, nonce: u64) -> Transaction {
+        Transaction {
+            sender: address(sender),
+            recipient: address(recipient),
+            amount,
+            nonce,
+        }
+    }
+
     #[test]
     fn accepts_a_valid_block() {
-        let (signed, root) = valid_genesis();
+        let signed = valid_genesis();
         let validated = validate_block(
             ALGORITHM,
             &NETWORK,
             &funded_state(),
             &signed,
             None,
-            &root,
             &AcceptAllAuthority,
         )
         .unwrap();
 
-        assert_eq!(validated.merkle_root, root);
+        assert_eq!(validated.merkle_root, signed.block.header.merkle_root);
         assert_eq!(validated.state.balance(&address(1)), 9_900);
         assert_eq!(validated.state.balance(&address(2)), 100);
     }
 
     #[test]
     fn validation_does_not_mutate_the_input_state() {
-        let (signed, root) = valid_genesis();
+        let signed = valid_genesis();
         let state = funded_state();
         let before = state.clone();
 
@@ -329,7 +330,6 @@ mod tests {
             &state,
             &signed,
             None,
-            &root,
             &AcceptAllAuthority,
         )
         .unwrap();
@@ -339,8 +339,10 @@ mod tests {
 
     #[test]
     fn rejects_a_header_root_that_does_not_match_the_body() {
-        let (signed, mut root) = valid_genesis();
-        root[0] ^= 0xFF;
+        // The header states a root its body does not produce. The block hash
+        // still commits to that root, so only this check can catch it.
+        let mut signed = valid_genesis();
+        signed.block.header.merkle_root[0] ^= 0xFF;
 
         assert_eq!(
             validate_block(
@@ -349,7 +351,6 @@ mod tests {
                 &funded_state(),
                 &signed,
                 None,
-                &root,
                 &AcceptAllAuthority,
             ),
             Err(BlockValidationError::MerkleRootMismatch)
@@ -358,7 +359,8 @@ mod tests {
 
     #[test]
     fn rejects_a_block_extending_the_wrong_parent() {
-        let (signed, root) = valid_genesis();
+        let signed = valid_genesis();
+        let wrong = Some(BlockHash::from_bytes([7u8; 32]));
 
         assert_eq!(
             validate_block(
@@ -366,20 +368,40 @@ mod tests {
                 &NETWORK,
                 &funded_state(),
                 &signed,
-                Some(BlockHash::from_bytes([7u8; 32])),
-                &root,
+                wrong,
                 &AcceptAllAuthority,
             ),
             Err(BlockValidationError::ParentMismatch {
-                expected: Some(BlockHash::from_bytes([7u8; 32])),
+                expected: wrong,
                 claimed: None,
             })
         );
     }
 
     #[test]
+    fn rejects_a_block_from_another_network() {
+        let mut signed = valid_genesis();
+        signed.network_id = OTHER_NETWORK;
+
+        assert_eq!(
+            validate_block(
+                ALGORITHM,
+                &NETWORK,
+                &funded_state(),
+                &signed,
+                None,
+                &AcceptAllAuthority,
+            ),
+            Err(BlockValidationError::WrongNetwork {
+                expected: NETWORK,
+                claimed: OTHER_NETWORK,
+            })
+        );
+    }
+
+    #[test]
     fn rejects_a_block_from_an_unauthorized_producer() {
-        let (signed, root) = valid_genesis();
+        let signed = valid_genesis();
         let authority = SingleProducerAuthority {
             producer_address: other_identity().address(),
         };
@@ -391,7 +413,6 @@ mod tests {
                 &funded_state(),
                 &signed,
                 None,
-                &root,
                 &authority,
             ),
             Err(BlockValidationError::Signature(_))
@@ -400,21 +421,7 @@ mod tests {
 
     #[test]
     fn rejects_a_block_whose_transactions_cannot_apply() {
-        // The transaction is well formed and correctly signed, but the sender
-        // has no balance. The block must be rejected at the state step.
-        let (signed, root) = signed_with_root(
-            block_at(
-                0,
-                vec![Transaction {
-                    sender: address(9),
-                    recipient: address(2),
-                    amount: 100,
-                    nonce: 1,
-                }],
-            ),
-            None,
-            &identity(),
-        );
+        let signed = signed_block(block_at(0, vec![transfer(9, 2, 100, 1)]), None, &identity());
 
         assert!(matches!(
             validate_block(
@@ -423,7 +430,6 @@ mod tests {
                 &funded_state(),
                 &signed,
                 None,
-                &root,
                 &AcceptAllAuthority,
             ),
             Err(BlockValidationError::State(StateError::UnknownSender))
@@ -434,12 +440,13 @@ mod tests {
     fn rejects_a_tampered_block_before_consulting_authority() {
         // A tampered block must fail at the signature step, not at the
         // authority step: otherwise a hostile peer learns the rule by probing.
-        let (mut signed, _) = valid_genesis();
+        let mut signed = valid_genesis();
         signed.block.transactions[0].amount += 1;
         // Recompute the root so the block passes the merkle check and reaches
         // the signature step: this test is about the order of the last two
         // steps, not about the merkle check.
-        let root = merkle_root(ALGORITHM, &signed.block.transactions).unwrap();
+        signed.block.header.merkle_root =
+            merkle_root(ALGORITHM, &signed.block.transactions).unwrap();
 
         let authority = SingleProducerAuthority {
             producer_address: other_identity().address(),
@@ -452,7 +459,6 @@ mod tests {
                 &funded_state(),
                 &signed,
                 None,
-                &root,
                 &authority,
             ),
             Err(BlockValidationError::Signature(
@@ -474,19 +480,11 @@ mod tests {
     fn validates_a_chain_of_two_blocks() {
         let state = funded_state();
 
-        let (genesis, genesis_root) = valid_genesis();
+        let genesis = valid_genesis();
         let genesis_hash = genesis.block_hash(ALGORITHM).unwrap();
 
-        let (second, second_root) = signed_with_root(
-            block_at(
-                1,
-                vec![Transaction {
-                    sender: address(2),
-                    recipient: address(3),
-                    amount: 40,
-                    nonce: 1,
-                }],
-            ),
+        let second = signed_block(
+            block_at(1, vec![transfer(2, 3, 40, 1)]),
             Some(genesis_hash),
             &identity(),
         );
@@ -495,7 +493,7 @@ mod tests {
             ALGORITHM,
             &NETWORK,
             &state,
-            &[(genesis, genesis_root), (second.clone(), second_root)],
+            &[genesis, second.clone()],
             None,
             &AcceptAllAuthority,
         )
@@ -509,19 +507,11 @@ mod tests {
     #[test]
     fn chain_validation_reports_the_failing_index() {
         let state = funded_state();
-        let (genesis, genesis_root) = valid_genesis();
+        let genesis = valid_genesis();
 
         // The second block claims the wrong parent.
-        let (second, second_root) = signed_with_root(
-            block_at(
-                1,
-                vec![Transaction {
-                    sender: address(2),
-                    recipient: address(3),
-                    amount: 40,
-                    nonce: 1,
-                }],
-            ),
+        let second = signed_block(
+            block_at(1, vec![transfer(2, 3, 40, 1)]),
             Some(BlockHash::from_bytes([9u8; 32])),
             &identity(),
         );
@@ -530,7 +520,7 @@ mod tests {
             ALGORITHM,
             &NETWORK,
             &state,
-            &[(genesis, genesis_root), (second, second_root)],
+            &[genesis, second],
             None,
             &AcceptAllAuthority,
         )
@@ -547,18 +537,10 @@ mod tests {
     fn chain_validation_does_not_mutate_on_failure() {
         let state = funded_state();
         let before = state.clone();
-        let (genesis, genesis_root) = valid_genesis();
+        let genesis = valid_genesis();
 
-        let (second, second_root) = signed_with_root(
-            block_at(
-                1,
-                vec![Transaction {
-                    sender: address(2),
-                    recipient: address(3),
-                    amount: 40,
-                    nonce: 1,
-                }],
-            ),
+        let second = signed_block(
+            block_at(1, vec![transfer(2, 3, 40, 1)]),
             Some(BlockHash::from_bytes([9u8; 32])),
             &identity(),
         );
@@ -567,7 +549,7 @@ mod tests {
             ALGORITHM,
             &NETWORK,
             &state,
-            &[(genesis, genesis_root), (second, second_root)],
+            &[genesis, second],
             None,
             &AcceptAllAuthority,
         );
@@ -589,14 +571,14 @@ mod tests {
     fn block_identity_does_not_validate() {
         // A hash is not a statement of validity: an unauthorized block still
         // has one.
-        let (signed, _) = valid_genesis();
+        let signed = valid_genesis();
         let identity_hash = block_identity(ALGORITHM, &NETWORK, &signed).unwrap();
         assert_eq!(identity_hash, signed.block_hash(ALGORITHM).unwrap());
     }
 
     #[test]
     fn transaction_count_is_reported() {
-        let (signed, _) = valid_genesis();
+        let signed = valid_genesis();
         assert_eq!(block_transaction_count(&signed.block), 1);
     }
 }

@@ -4,7 +4,8 @@ fn main() {
     let genesis_candidate = Block {
         header: BlockHeader {
             height: 0,
-            previous_block_id: None,
+            parent: None,
+            merkle_root: [0u8; 32],
             timestamp_unix_seconds: 0,
         },
         transactions: Vec::new(),
