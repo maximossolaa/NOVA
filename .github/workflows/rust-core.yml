@@ -13,17 +13,26 @@ permissions:
 
 jobs:
   check:
-    name: Compile and test NOVA core
+    name: Compile, format, lint and test NOVA core
     runs-on: ubuntu-latest
+
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
 
       - name: Check workspace
         run: cargo check --workspace
 
-      - name: Run unit tests
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run tests
         run: cargo test --workspace
