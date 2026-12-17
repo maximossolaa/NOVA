@@ -41,6 +41,7 @@ que não podem ser validados por quem recebe.
 | 5. Armazenamento | **Feito** — `store.rs` + `signed_block_codec.rs` |
 | 5b. Gênese (alocação inicial) | **Feito** — `genesis.rs`; o nó reconstrói a cadeia do próprio store |
 | 6. P2P de blocos | **Feito no protocolo, falta o transporte** — `p2p.rs` (mensagens, handshake, limites) + `relay.rs` (validar antes de propagar) |
+| 6b. Autoridade de produção | **Falta** — `MultisigAuthority` (k-de-n); ver [`AUTORIDADE-PRODUCAO.md`](AUTORIDADE-PRODUCAO.md) |
 | 7. Consenso | Parâmetros abertos; o encaixe (`BlockAuthority`) existe |
 
 Testes: 406 no workspace. `fmt` e `clippy -D warnings` limpos.
