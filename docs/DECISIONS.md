@@ -45,9 +45,11 @@ Este documento separa decisões confirmadas de preferências, propostas e pergun
 - Staking misto, delegação não custodial, recompensas por emissão + taxas e slashing proporcional: propostas a estudar.
 - Limites de influência, caps por operador e mecanismos anti-concentração: opções de pesquisa, sem mecanismo ou parâmetro aprovado. A direção geral foi decidida em 17/12/2026 (Postura III); fórmulas, tamanhos, custos e limites numéricos continuam sem aprovação.
 - Certificação de identidade de operador (Postura II): descartada como base do consenso em 17/12/2026; permanece apenas como candidata a mecanismo opcional, caso a Postura III falhe na simulação.
+- Mecanismo de teto de stake por instância + custo por instância (implementação testada da Postura III): **reprovado na simulação em 17/12/2026** (`docs/SIMULADOR-CONCENTRACAO-RESULTADOS.md`). Não é decisão de protocolo; é resultado que devolve a Postura III à mesa, conforme a condição registrada em 17/12/2026.
 
 ## Pendências principais
 
+0. **Postura III — condição de reversão acionada em 17/12/2026.** A simulação não encontrou nenhuma calibração de teto e custo de instância que bloqueie a fragmentação sem excluir operadores pequenos; fragmentar compensa em todos os cenários testados. A decisão precisa ser revista: ou se encontra outro mecanismo compatível com o princípio de 16/12, ou o princípio é reexaminado. Candidatos a investigar estão listados em `docs/SIMULADOR-CONCENTRACAO-RESULTADOS.md` §6 — nenhum deles simulado.
 1. Desenho adaptativo da elegibilidade e seleção de validadores, incluindo requisitos técnicos e econômicos — agora sob a Postura III aprovada em 17/12/2026: definir sorteio verificável, tamanho de comitê, rotação, peso de voto, custo de instância e teto de stake efetivo.
 2. Consenso híbrido concreto e finalidade.
 3. Emissão, oferta inicial, cronograma e alocações.
