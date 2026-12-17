@@ -13,14 +13,25 @@ use crate::{Block, Transaction};
 
 const SCHEMA_VERSION: u64 = 1;
 
-/// Validate that input is exactly one deterministic CBOR item.
+/// Validate deterministic CBOR and return its decoded value.
 ///
-/// Rejects malformed data, trailing bytes, duplicate map keys,
-/// floating-point values, and non-deterministic representations.
+/// Resource and structural limits are enforced before decoding.
+/// The returned value has already passed deterministic canonicalization.
 ///
-/// This function does not enforce resource limits.
-/// For bounded validation, use `validate_deterministic_cbor_with_limits`.
-pub fn validate_deterministic_cbor(bytes: &[u8]) -> Result<(), String> {
+/// This is an internal helper intended for trusted NOVA decoding paths.
+/// External callers should use the public validation functions.
+pub(crate) fn decode_deterministic_cbor_with_limits(
+    bytes: &[u8],
+    limits: &ResourceLimits,
+) -> Result<cbor2::Value, String> {
+    limits
+        .validate_cbor_size(bytes)
+        .map_err(|error| format!("{error:?}"))?;
+
+    limits
+        .validate_cbor_structure(bytes)
+        .map_err(|error| format!("{error:?}"))?;
+
     cbor2::validate_slice(bytes).map_err(|error| error.to_string())?;
 
     let mut value: cbor2::Value = cbor2::from_slice(bytes).map_err(|error| error.to_string())?;
@@ -33,7 +44,30 @@ pub fn validate_deterministic_cbor(bytes: &[u8]) -> Result<(), String> {
         return Err("CBOR input is not in deterministic form".to_owned());
     }
 
-    Ok(())
+    Ok(value)
+}
+
+/// Validate that input is exactly one deterministic CBOR item.
+///
+/// Rejects malformed data, trailing bytes, duplicate map keys,
+/// floating-point values, and non-deterministic representations.
+///
+/// This function enforces the experimental NOVA CBOR profile and an
+/// absolute nesting-depth ceiling, but does not enforce caller-configured
+/// byte, string, or collection budgets.
+///
+/// For caller-configured resource limits, use
+/// `validate_deterministic_cbor_with_limits`.
+pub fn validate_deterministic_cbor(bytes: &[u8]) -> Result<(), String> {
+    let profile_limits = ResourceLimits {
+        max_cbor_bytes: usize::MAX,
+        max_transactions_per_block: usize::MAX,
+        max_string_bytes: usize::MAX,
+        max_cbor_depth: 64,
+        max_collection_items: usize::MAX,
+    };
+
+    decode_deterministic_cbor_with_limits(bytes, &profile_limits).map(|_| ())
 }
 
 /// Validate deterministic CBOR while enforcing configured resource limits.
@@ -43,15 +77,7 @@ pub fn validate_deterministic_cbor_with_limits(
     bytes: &[u8],
     limits: &ResourceLimits,
 ) -> Result<(), String> {
-    limits
-        .validate_cbor_size(bytes)
-        .map_err(|error| format!("{error:?}"))?;
-
-    limits
-        .validate_cbor_structure(bytes)
-        .map_err(|error| format!("{error:?}"))?;
-
-    validate_deterministic_cbor(bytes)
+    decode_deterministic_cbor_with_limits(bytes, limits).map(|_| ())
 }
 
 /// Encode a transaction using the experimental NOVA deterministic-CBOR profile.
@@ -235,6 +261,34 @@ mod tests {
     }
 
     #[test]
+    fn deterministic_decoder_returns_validated_value() {
+        let bytes = [0x01];
+        let limits = test_limits(10);
+
+        let value = decode_deterministic_cbor_with_limits(&bytes, &limits).unwrap();
+
+        let canonical = cbor2::to_canonical_vec(&value).unwrap();
+
+        assert_eq!(canonical, bytes);
+    }
+
+    #[test]
+    fn deterministic_decoder_rejects_input_above_size_limit() {
+        let bytes = [0x01, 0x02];
+        let limits = test_limits(1);
+
+        assert!(decode_deterministic_cbor_with_limits(&bytes, &limits).is_err());
+    }
+
+    #[test]
+    fn deterministic_decoder_rejects_non_deterministic_input() {
+        let bytes = [0x18, 0x01];
+        let limits = test_limits(10);
+
+        assert!(decode_deterministic_cbor_with_limits(&bytes, &limits).is_err());
+    }
+
+    #[test]
     fn transaction_encoding_is_repeatable_and_valid_cbor() {
         let tx = sample_transaction();
 
@@ -331,13 +385,46 @@ mod tests {
     }
 
     #[test]
-    fn amount_above_u64_is_supported_by_cbor_bignum() {
+    fn amount_at_u64_max_uses_valid_deterministic_encoding() {
+        let mut tx = sample_transaction();
+        tx.amount = u64::MAX as u128;
+
+        let bytes = encode_transaction(&tx).unwrap();
+
+        assert!(validate_deterministic_cbor(&bytes).is_ok());
+        assert!(!bytes.windows(2).any(|window| window == [0xc2, 0x49]));
+    }
+
+    #[test]
+    fn amount_above_u64_uses_profile_valid_bignum_encoding() {
         let mut tx = sample_transaction();
         tx.amount = u64::MAX as u128 + 1;
 
         let bytes = encode_transaction(&tx).unwrap();
+        let expected_bignum = [
+            0xc2, 0x49, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
 
         assert!(cbor2::validate_slice(&bytes).is_ok());
+        assert!(validate_deterministic_cbor(&bytes).is_ok());
+        assert!(bytes
+            .windows(expected_bignum.len())
+            .any(|window| window == expected_bignum.as_slice()));
+    }
+
+    #[test]
+    fn u128_max_uses_profile_valid_sixteen_byte_bignum() {
+        let mut tx = sample_transaction();
+        tx.amount = u128::MAX;
+
+        let bytes = encode_transaction(&tx).unwrap();
+        let mut expected_bignum = vec![0xc2, 0x50];
+        expected_bignum.extend_from_slice(&[0xff; 16]);
+
+        assert!(validate_deterministic_cbor(&bytes).is_ok());
+        assert!(bytes
+            .windows(expected_bignum.len())
+            .any(|window| window == expected_bignum.as_slice()));
     }
 
     #[test]
@@ -350,6 +437,29 @@ mod tests {
         let bytes = [0xa2, 0x61, b'a', 0x02, 0x61, b'b', 0x01];
 
         assert!(validate_deterministic_cbor(&bytes).is_ok());
+    }
+
+    #[test]
+    fn deterministic_cbor_rejects_unknown_tag_without_limits() {
+        assert!(validate_deterministic_cbor(&[0xc1, 0x00]).is_err());
+    }
+
+    #[test]
+    fn deterministic_cbor_rejects_undefined_without_limits() {
+        assert!(validate_deterministic_cbor(&[0xf7]).is_err());
+    }
+
+    #[test]
+    fn deterministic_cbor_rejects_float_without_limits() {
+        assert!(validate_deterministic_cbor(&[0xfa, 0x3f, 0x80, 0x00, 0x00]).is_err());
+    }
+
+    #[test]
+    fn deterministic_cbor_rejects_nesting_above_absolute_ceiling_without_limits() {
+        let mut bytes = vec![0x81; 65];
+        bytes.push(0x01);
+
+        assert!(validate_deterministic_cbor(&bytes).is_err());
     }
 
     #[test]
