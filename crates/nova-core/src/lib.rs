@@ -15,6 +15,7 @@ pub mod block;
 pub mod decoding;
 pub mod hashing;
 pub mod identity;
+pub mod merkle;
 pub mod resource_limits;
 pub mod serialization;
 pub mod signed_transaction;

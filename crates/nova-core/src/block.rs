@@ -6,14 +6,17 @@
 //!
 //! It is deliberately narrow. It does **not** provide:
 //!
-//! - a Merkle root over the transactions (the header carries a commitment, but
-//!   this module does not build the tree yet);
 //! - block signatures (authority is a consensus question, not a hashing one);
 //! - any notion of which chain is valid.
+//!
+//! The merkle root is built by [`crate::merkle`]; [`block_hash_from_body`]
+//! connects the two, so that a header cannot be hashed against a root that does
+//! not describe its own transactions.
 //!
 //! This is not a finalized NOVA protocol specification.
 
 use crate::hashing::{hash_bytes_with_domain, Hash256, HashAlgorithm, HashDomain};
+use crate::merkle::{merkle_root, MerkleError};
 use crate::Block;
 
 /// Domain string for the block header preimage.
@@ -70,6 +73,14 @@ pub enum BlockHashError {
     PreimageTooLarge,
     /// The underlying domain-separated hash failed.
     Hashing(String),
+    /// The merkle root over the block's transactions could not be built.
+    Merkle(MerkleError),
+}
+
+impl From<MerkleError> for BlockHashError {
+    fn from(error: MerkleError) -> Self {
+        Self::Merkle(error)
+    }
 }
 
 impl std::fmt::Display for BlockHashError {
@@ -80,6 +91,7 @@ impl std::fmt::Display for BlockHashError {
                 f.write_str("block header preimage exceeds the supported size")
             }
             Self::Hashing(message) => write!(f, "block header hashing failed: {message}"),
+            Self::Merkle(error) => write!(f, "block merkle root failed: {error}"),
         }
     }
 }
@@ -172,6 +184,27 @@ pub fn block_hash(
         .map_err(BlockHashError::Hashing)?;
 
     Ok(BlockHash(hash))
+}
+
+/// Computes a block hash from the block's own transactions.
+///
+/// This is the function callers should use: it builds the merkle root from the
+/// body, so the header can never be hashed against a root that does not
+/// describe the transactions it claims to commit to.
+///
+/// The parent must match the block's own claim: a block at height 0 has no
+/// parent, and a block above 0 must have one. Passing `None` for a block whose
+/// header carries a parent (or the reverse) is a caller mistake, not a valid
+/// input, and is rejected rather than silently hashed.
+pub fn block_hash_from_body(
+    algorithm: HashAlgorithm,
+    network_id: &[u8; 32],
+    block: &Block,
+    parent: Option<BlockHash>,
+) -> Result<BlockHash, BlockHashError> {
+    let merkle = merkle_root(algorithm, &block.transactions)?;
+
+    block_hash(algorithm, network_id, block, parent, &merkle)
 }
 
 #[cfg(test)]
@@ -367,6 +400,43 @@ mod tests {
         let sha = block_hash(HashAlgorithm::Sha256, &NETWORK, &candidate, None, &MERKLE).unwrap();
         let blake = block_hash(HashAlgorithm::Blake3, &NETWORK, &candidate, None, &MERKLE).unwrap();
         assert_ne!(sha, blake);
+    }
+
+    #[test]
+    fn body_hash_uses_the_transactions() {
+        // Two blocks with the same header and a different body must not share a
+        // hash. Going through the body is what makes that automatic.
+        let one = block_with_one_transaction(1, 1000);
+
+        let mut other = one.clone();
+        other.transactions[0].amount = 2;
+
+        let first = block_hash_from_body(HashAlgorithm::Blake3, &NETWORK, &one, None).unwrap();
+        let second = block_hash_from_body(HashAlgorithm::Blake3, &NETWORK, &other, None).unwrap();
+
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn body_hash_rejects_an_empty_body() {
+        // A block with no transactions has no merkle root. Rejecting it here
+        // means no block hash can ever be computed over a body that has no
+        // commitment.
+        let empty = block(1, 1000);
+        assert_eq!(
+            block_hash_from_body(HashAlgorithm::Blake3, &NETWORK, &empty, None),
+            Err(BlockHashError::Merkle(MerkleError::EmptyTree))
+        );
+    }
+
+    #[test]
+    fn body_hash_is_deterministic() {
+        let candidate = block_with_one_transaction(1, 1000);
+        let first =
+            block_hash_from_body(HashAlgorithm::Blake3, &NETWORK, &candidate, None).unwrap();
+        let second =
+            block_hash_from_body(HashAlgorithm::Blake3, &NETWORK, &candidate, None).unwrap();
+        assert_eq!(first, second);
     }
 
     #[test]
