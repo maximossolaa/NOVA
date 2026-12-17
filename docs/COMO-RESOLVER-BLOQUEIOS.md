@@ -72,6 +72,39 @@ Concretamente:
 **Risco se não fizer agora:** cada etapa seguinte (estado, armazenamento, P2P) assenta em
 cima do formato errado, e a migração passa a exigir coordenação de rede em vez de um commit.
 
+### A.4 Por que hash, e não a pubkey crua — a comparação com Bitcoin e Ethereum
+
+Bitcoin e Ethereum também usam hash, e é útil saber que a razão deles **não é a mesma**.
+
+| | Bitcoin | Ethereum | NOVA |
+|---|---|---|---|
+| Endereço | `RIPEMD160(SHA256(pubkey))` | `Keccak256(pubkey)` truncado | `SHA256(domínio ‖ versão ‖ pubkey)` |
+| Tamanho | 20 bytes | 20 bytes | **32 bytes** |
+| Por que hash | encurtar 65 → 20 bytes para copiar, ditar e imprimir | encurtar 64 → 20 bytes para gerenciar o endereço | **agilidade criptográfica** |
+
+As fontes para os dois primeiros: a razão declarada do Bitcoin é o tamanho — a pubkey não
+comprimida tem 65 bytes, e hashear foi a forma de ter um endereço curto o bastante para
+circular ([Bitcoin Stack Exchange](https://bitcoin.stackexchange.com/questions/3600/why-are-bitcoin-addresses-hashes-of-public-keys),
+[Learn Me a Bitcoin](https://learnmeabitcoin.com/technical/keys/public-key/hash/)). A do
+Ethereum é a mesma, e explícita: os 20 bytes são uma escolha de usabilidade
+([Ethereum Stack Exchange](https://ethereum.stackexchange.com/questions/56057/why-are-the-last-20-bytes-of-the-public-key-used-as-the-address)).
+
+**O motivo da NOVA é outro, e é mais forte.** Bitcoin e Ethereum nunca precisaram resolver
+troca de esquema de assinatura — o ECDSA segue firme nos dois. A NOVA já registrou que vai
+precisar suportar ML-DSA (criptografia pós-quântica). Uma chave ML-DSA tem 1.312 bytes ou
+mais. Se o endereço for a pubkey crua, a troca de esquema quebra **todo saldo, toda
+transação e todo endereço da rede**. Se o endereço for um hash de tamanho fixo, a pubkey
+muda e o endereço continua igual: a migração passa a ser local, não uma reescrita do estado.
+
+Ou seja: os dois chegaram a "hashear" por conveniência de 2009 e 2015. A NOVA chega lá por
+necessidade de 2026. A conclusão coincide; a justificativa não.
+
+**Onde a NOVA se separa dos dois: 32 bytes em vez de 20.** Os 160 bits de Bitcoin e
+Ethereum dão margem de colisão confortável hoje, mas apertada para o horizonte de vida de
+uma blockchain — e o argumento a favor de 20 bytes era "cabe melhor na tela", que era
+verdade em 2009 e é irrelevante agora (endereço se cola ou se escaneia, não se digita). Não
+custa nada ter 256 bits, então tem.
+
 ---
 
 ## B. Seleção de validador — o bloqueio caro
