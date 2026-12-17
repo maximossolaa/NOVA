@@ -95,6 +95,13 @@ carregaria o estado inicial inteiro no seu compromisso. Um nó que reconstrói c
 `state_root` do gênese contra o estado que ele reconstruiu — se não bate, a cadeia não é a
 cadeia. É o que fecha o buraco encontrado, e não exige inventar saldo em lugar nenhum.
 
+**Feito em 17/12/2026 (commit `680fb7c`):** o `state_root` existe. `state_root.rs`
+compromete-se com o estado inteiro, o header o carrega, o hash de bloco o inclui e
+`validate_block` recusa um bloco cujo estado produzido não é o estado afirmado.
+**Não é prova:** é um hash único sobre o estado todo, bom para comparar dois nós e para
+amarrar o estado ao header, insuficiente para provar o saldo de uma conta sem o estado
+completo. Prova exige árvore; cliente leve fica para depois.
+
 ---
 
 ## 5. Recomendação (não aprovada)
@@ -138,11 +145,27 @@ ser escrito de qualquer jeito e o projeto continua sem saber a quem serve.
 
 Sem nenhuma das cinco decisões, dois itens são puramente técnicos e fecham o buraco do nó:
 
-1. **`state_root` no `BlockHeader`** — o header compromete-se com o estado depois do bloco.
-   Não decide emissão nenhuma; só torna o estado verificável. É a próxima etapa de formato.
+1. ~~**`state_root` no `BlockHeader`**~~ — **feito** (`680fb7c`). O header compromete-se com
+   o estado depois do bloco. Não decidiu emissão nenhuma; tornou o estado verificável.
 2. **Regra de gênese explícita no código** — um gênese carrega o estado inicial, e o nó
    confere. Também não decide *quem* está lá; só garante que o que está lá é o que foi
-   assinado.
+   assinado. **É o próximo item.**
 
 Depois disso, o nó reconstrói a própria cadeia e a etapa 6 (P2P) pode começar sem que a
 emissão esteja decidida. É o caminho que recomendo.
+
+### O que exatamente falta no item 2
+
+O `state_root` do gênese já é o compromisso com o estado inicial — a peça existe. O que falta
+é **onde o estado inicial vem**: hoje o nó começa vazio e nenhum bloco pode creditar
+ninguém, então um gênese com alocações não tem como ser reconstruído. A forma que fecha
+isso, sem decidir emissão:
+
+- o gênese carrega as alocações iniciais no próprio bloco (uma lista de endereço e saldo,
+  coberta pelo `state_root` do header);
+- `Node::load` reconstrói esse estado a partir do gênese, em vez de começar vazio;
+- a soma das alocações é conferida contra o teto (quando o teto existir) — antes disso, é
+  conferida contra si mesma.
+
+Isso não responde "quem está no gênese", que é a pergunta política. Responde "como um nó
+novo sabe que o estado com que começou é o que foi assinado".
