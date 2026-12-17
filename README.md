@@ -30,6 +30,7 @@ A NOVA é uma iniciativa de pesquisa e desenvolvimento de uma infraestrutura mon
 - Integração opcional com stablecoins, mantendo NOVA como moeda nativa principal.
 - Projeto público e aberto desde o início; fundador inicial único, sem pressupor controle permanente.
 - Governança de desenvolvimento em modelo híbrido: revisão técnica por mantenedores e deliberação comunitária para mudanças relevantes do protocolo. O processo vinculante ainda está em elaboração.
+- Diferencial, direção aprovada em 17/12/2026: **registro que sobrevive e que se prova** — endereço e saldo que não quebram quando o esquema de assinatura muda, e registro que terceiros podem auditar sem confiar em custodiante. Ver [`docs/DIFERENCIAL-ESCOLHIDO.md`](docs/DIFERENCIAL-ESCOLHIDO.md). Formulação e escopo pendentes.
 - Consenso, aprovado em 17/12/2026: base Gasper (sorteio ponderado pelo stake, LMD-GHOST, finalidade Casper FFG com 2/3, slashing), com elegibilidade combinando depósito econômico e desempenho medido (Modelo C). Peso de voto estritamente linear ao stake, **sem teto de poder por operador**. Parâmetros pendentes.
 
 ### Preferências e propostas ainda não especificadas
