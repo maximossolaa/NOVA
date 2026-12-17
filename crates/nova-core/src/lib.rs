@@ -18,6 +18,7 @@ pub mod identity;
 pub mod merkle;
 pub mod resource_limits;
 pub mod serialization;
+pub mod signed_block;
 pub mod signed_transaction;
 pub mod signed_transaction_codec;
 
