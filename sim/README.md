@@ -40,3 +40,15 @@ node --experimental-strip-types --test sim/tests/sim.test.ts
 
 Assume sorteio uniforme e não enviesável. Não modela delegação, slashing, liveness nem
 reputação. Simulação não é prova de segurança.
+
+## Opção 5 — identificação opcional
+
+```sh
+node --experimental-strip-types sim/opcao5.ts --rounds 1500
+```
+
+Compara, a stake igual, um operador que declara as suas instâncias (teto agregado) com um
+que não declara (teto por instância). Resultado em
+`docs/OPCAO-5-IDENTIFICACAO-OPCIONAL.md` §7: o regime privado domina o identificado, e o
+critério 5 (identificar não pode render mais poder) falha ao contrário — identificar
+**reduz** o poder.
