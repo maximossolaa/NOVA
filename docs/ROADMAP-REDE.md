@@ -30,21 +30,27 @@ que não podem ser validados por quem recebe.
 
 ---
 
-## 2. Onde o código está agora (atualizado em 17/12/2026)
+## 2. Onde o código está agora (atualizado em 18/12/2026)
 
 | Etapa | Estado |
 |---|---|
 | 1. Hash de bloco real | **Feito** — `block.rs` + `merkle.rs` (árvore, provas, raiz do corpo) |
 | 2. Bloco assinado | **Feito** — `signed_block.rs`, com `BlockAuthority` plugável |
+| 2b. Transações assinadas no bloco | **Feito em 18/12** — `Block.transactions` é `Vec<SignedTransaction>`; a folha de Merkle compromete-se à assinatura |
 | 3. Estado (saldos + nonce) | **Feito** — `state.rs`, esparso, aritmética checada |
 | 4. Validação de estado | **Feito** — `validation.rs`, em ordem de custo, com cadeia |
 | 5. Armazenamento | **Feito** — `store.rs` + `signed_block_codec.rs` |
 | 5b. Gênese (alocação inicial) | **Feito** — `genesis.rs`; o nó reconstrói a cadeia do próprio store |
-| 6. P2P de blocos | **Feito no protocolo, falta o transporte** — `p2p.rs` (mensagens, handshake, limites) + `relay.rs` (validar antes de propagar) |
-| 6b. Autoridade de produção | **Falta** — `MultisigAuthority` (k-de-n); ver [`AUTORIDADE-PRODUCAO.md`](AUTORIDADE-PRODUCAO.md) |
+| 6. P2P de blocos | **Feito no protocolo e no transporte** — `p2p.rs` + `relay.rs` + `transport.rs` (TCP, frames, limites por par). Falta descoberta de pares |
+| 6b. Autoridade de produção | **Feito** — `SingleProducerAuthority` e `MultisigAuthority` (k-de-n); o limiar é reportado, não imposto. Ver [`AUTORIDADE-PRODUCAO.md`](AUTORIDADE-PRODUCAO.md) |
 | 7. Consenso | Parâmetros abertos; o encaixe (`BlockAuthority`) existe |
 
-Testes: 406 no workspace. `fmt` e `clippy -D warnings` limpos.
+Testes: 429 no workspace. `fmt` e `clippy -D warnings` limpos.
+
+**Lacuna fechada em 18/12/2026:** uma transação dentro de um bloco agora carrega a
+assinatura de quem a faz. Até então o produtor podia mover qualquer saldo sem que o
+dono assinasse; a única proteção era a honestidade do produtor. Registro em
+[`DECISIONS.md`](DECISIONS.md).
 
 **Lacuna fechada em 17/12/2026:** `BlockHeader` agora carrega `merkle_root: [u8; 32]`
 e `parent: Option<BlockHash>`; `validate_block` deixou de receber a raiz como
