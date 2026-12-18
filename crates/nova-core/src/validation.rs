@@ -839,12 +839,40 @@ mod tests {
     }
 
     #[test]
-    fn rejects_an_empty_block() {
-        let block = block_at(0, vec![]);
-        let signed = SignedBlock::sign(ALGORITHM, &identity(), NETWORK, block, None);
+    fn accepts_an_empty_genesis() {
+        // The decided NOVA genesis carries no transactions: the supply is born from
+        // issuance, so nobody is funded at block zero. Structure must accept it.
+        let mut block = block_at(0, vec![]);
 
-        // Signing an empty block already fails: no transactions means no root.
-        assert!(signed.is_err());
+        // The genesis commits to the state its allocation produces; with no
+        // allocation that is the empty state, and it still has a root.
+        block.header.merkle_root = merkle_root(ALGORITHM, &block.transactions).unwrap();
+        block.header.state_root = state_root(ALGORITHM, &State::new()).unwrap();
+
+        let signed = SignedBlock::sign(ALGORITHM, &identity(), NETWORK, block, None)
+            .expect("an empty genesis is signable");
+
+        let state = State::new();
+
+        let outcome = validate_block(
+            ALGORITHM,
+            &NETWORK,
+            &state,
+            &signed,
+            None,
+            // A genesis has no parent, so its height is not carried by anything:
+            // `None` is what says "this is the first block".
+            None,
+            &SingleProducerAuthority {
+                producer_address: identity().address(),
+            },
+        );
+
+        assert!(
+            outcome.is_ok(),
+            "an empty genesis must validate: {outcome:?}"
+        );
+        assert!(state.is_empty());
     }
 
     #[test]

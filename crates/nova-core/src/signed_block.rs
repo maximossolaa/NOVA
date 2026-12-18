@@ -576,16 +576,17 @@ mod tests {
     }
 
     #[test]
-    fn signing_rejects_an_empty_body() {
-        // No transactions means no merkle root, so there is no block hash to
-        // sign. Rejecting here keeps an uncommittable block out of the chain.
+    fn signs_an_empty_body() {
+        // The genesis has no transactions and still has to be signed: its body
+        // commits to the zero merkle root.
         let mut empty = block(1, 1000);
         empty.transactions.clear();
+        empty.header.merkle_root = [0u8; 32];
 
-        assert!(matches!(
-            SignedBlock::sign(ALGORITHM, &identity(), NETWORK, empty, Some(parent())),
-            Err(SignedBlockError::BlockHash(_))
-        ));
+        let signed = SignedBlock::sign(ALGORITHM, &identity(), NETWORK, empty, Some(parent()))
+            .expect("an empty body is signable");
+
+        assert!(signed.verify_signature(ALGORITHM).is_ok());
     }
 
     #[test]

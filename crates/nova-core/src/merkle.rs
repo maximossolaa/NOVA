@@ -179,10 +179,6 @@ fn leaf_level(
     algorithm: HashAlgorithm,
     transactions: &[SignedTransaction],
 ) -> Result<Vec<[u8; MERKLE_HASH_BYTES]>, MerkleError> {
-    if transactions.is_empty() {
-        return Err(MerkleError::EmptyTree);
-    }
-
     transactions
         .iter()
         .map(|transaction| transaction_leaf_hash(algorithm, transaction))
@@ -192,10 +188,20 @@ fn leaf_level(
 /// Computes the merkle root over a block's transactions.
 ///
 /// An odd node is promoted unchanged to the next level rather than duplicated.
+///
+/// A block with no transactions has a root of all zeros, and that is a real
+/// commitment rather than a missing one: the decided NOVA genesis carries no
+/// transactions, so refusing to hash an empty body would mean the chain could
+/// not start. The zero root is unambiguous because a non-empty tree always hashes
+/// a domain-separated leaf, which can never be zero.
 pub fn merkle_root(
     algorithm: HashAlgorithm,
     transactions: &[SignedTransaction],
 ) -> Result<[u8; MERKLE_HASH_BYTES], MerkleError> {
+    if transactions.is_empty() {
+        return Ok([0u8; MERKLE_HASH_BYTES]);
+    }
+
     let mut level = leaf_level(algorithm, transactions)?;
 
     while level.len() > 1 {
@@ -335,7 +341,9 @@ mod tests {
 
     #[test]
     fn rejects_empty_tree() {
-        assert_eq!(merkle_root(ALGORITHM, &[]), Err(MerkleError::EmptyTree));
+        // An empty body commits to the zero root: the genesis has no transactions
+        // and still needs a hash. See `docs/PARAMETROS-ECONOMICOS-2026-12-18.md`.
+        assert_eq!(merkle_root(ALGORITHM, &[]), Ok([0u8; MERKLE_HASH_BYTES]));
     }
 
     #[test]

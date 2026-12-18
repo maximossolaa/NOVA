@@ -428,14 +428,29 @@ mod tests {
     }
 
     #[test]
-    fn body_hash_rejects_an_empty_body() {
-        // A block with no transactions has no merkle root. Rejecting it here
-        // means no block hash can ever be computed over a body that has no
-        // commitment.
-        let empty = block(1, 1000);
+    fn body_hash_commits_to_an_empty_body() {
+        // A block with no transactions commits to the zero merkle root. That is a
+        // commitment, not a missing one: the decided NOVA genesis carries no
+        // transactions, so refusing to hash it would mean the chain could not
+        // start. See `docs/PARAMETROS-ECONOMICOS-2026-12-18.md`.
+        let mut empty = block(1, 1000);
+        empty.transactions.clear();
+
+        block_hash_from_body(HashAlgorithm::Blake3, &NETWORK, &empty, None)
+            .expect("an empty body still has a hash");
+
+        // The zero root is unambiguous because a non-empty tree always hashes a
+        // domain-separated leaf, which is never zero: so a body that carries
+        // something can never produce the same commitment.
         assert_eq!(
-            block_hash_from_body(HashAlgorithm::Blake3, &NETWORK, &empty, None),
-            Err(BlockHashError::Merkle(MerkleError::EmptyTree))
+            merkle_root(HashAlgorithm::Blake3, &empty.transactions).unwrap(),
+            [0u8; 32]
+        );
+        let full = block_with_one_transaction(1, 1000);
+
+        assert!(
+            merkle_root(HashAlgorithm::Blake3, &full.transactions).unwrap() != [0u8; 32],
+            "a body with transactions must not commit to the empty-body root"
         );
     }
 

@@ -74,7 +74,12 @@ pub enum GenesisError {
     },
     /// The entries are not in a canonical order.
     NotCanonical,
-    /// The allocation is empty, so the chain would start with nobody.
+    /// The allocation is empty.
+    ///
+    /// Kept as an error variant because callers outside this module still name it
+    /// and because a block claiming to allocate nothing while carrying entries is
+    /// a contradiction — but [`Genesis::validate`] no longer raises it for an
+    /// empty allocation, which is the decided shape of NOVA's genesis.
     Empty,
     /// The resulting state could not be hashed.
     StateRoot(StateRootError),
@@ -137,11 +142,11 @@ pub struct Genesis {
 
 impl Genesis {
     /// Builds an allocation, sorting it and refusing duplicates.
+    ///
+    /// An empty list is accepted: the decided NOVA genesis allocates nothing, so
+    /// the supply can only come from issuance. See
+    /// `docs/PARAMETROS-ECONOMICOS-2026-12-18.md` §1.
     pub fn new(mut allocations: Vec<GenesisAllocation>) -> Result<Self, GenesisError> {
-        if allocations.is_empty() {
-            return Err(GenesisError::Empty);
-        }
-
         for entry in &allocations {
             if entry.balance == 0 {
                 return Err(GenesisError::ZeroBalance(entry.address));
@@ -198,10 +203,11 @@ impl Genesis {
     /// is, is a decision this module does not make. A caller with no cap passes
     /// `u128::MAX`, which still checks the sum for overflow.
     pub fn validate(&self, cap: u128) -> Result<u128, GenesisError> {
-        if self.allocations.is_empty() {
-            return Err(GenesisError::Empty);
-        }
-
+        // An empty genesis is legitimate, and is the one the project decided on
+        // in 18/12/2026: NOVA is born from issuance, not from a pre-mined
+        // allocation, so nobody holds the supply at block zero. The empty case
+        // used to be refused, back when the allocation was the only source of
+        // balance that could exist; that is no longer the design.
         if !self.is_canonical() {
             return Err(GenesisError::NotCanonical);
         }
@@ -337,7 +343,11 @@ mod tests {
 
     #[test]
     fn refuses_an_empty_allocation() {
-        assert!(matches!(Genesis::new(Vec::new()), Err(GenesisError::Empty)));
+        // The empty genesis is the decided shape of NOVA's genesis, not an error.
+        let empty = Genesis::new(Vec::new()).expect("an empty genesis is legitimate");
+
+        assert_eq!(empty.total().unwrap(), 0);
+        assert!(empty.validate(100).is_ok());
     }
 
     #[test]

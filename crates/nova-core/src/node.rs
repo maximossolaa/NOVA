@@ -1019,25 +1019,32 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_genesis_that_allocates_nothing() {
-        // A block with no body has no merkle root, so it cannot even be built as
-        // one. The refusal happens earlier than the allocation check, and that is
-        // the honest place for it: an empty genesis never becomes a block at all.
+    fn accepts_a_genesis_that_allocates_nothing() {
+        // The decided shape of NOVA's genesis: no allocation, because the supply
+        // comes from issuance. See `docs/PARAMETROS-ECONOMICOS-2026-12-18.md` §1.
         let empty = Block {
             header: BlockHeader {
                 height: 0,
                 parent: None,
                 merkle_root: [0u8; 32],
-                state_root: [0u8; 32],
+                // The empty state still has a root, and the genesis commits to it.
+                state_root: crate::state_root::state_root(ALGORITHM, &crate::state::State::new())
+                    .unwrap(),
                 timestamp_unix_seconds: 1_700_000_000,
             },
             transactions: Vec::new(),
         };
 
-        assert!(matches!(
-            SignedBlock::sign(ALGORITHM, &identity(), NETWORK, empty, None),
-            Err(crate::signed_block::SignedBlockError::BlockHash(_))
-        ));
+        let signed = SignedBlock::sign(ALGORITHM, &identity(), NETWORK, empty, None)
+            .expect("an empty genesis is signable");
+
+        let mut node = empty_node();
+
+        node.accept_block(signed)
+            .expect("an empty genesis is accepted");
+
+        assert!(node.state().is_empty());
+        assert!(node.tip().is_some());
     }
 
     #[test]

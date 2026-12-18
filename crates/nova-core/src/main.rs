@@ -346,25 +346,13 @@ fn genesis(options: &Options) -> Result<(), String> {
         return Err("esta cadeia já tem gênese".to_string());
     }
 
-    // The genesis allocates the whole initial supply to the producer, because a
-    // genesis that allocates nothing is refused: `Genesis::new` treats an empty
-    // allocation as an error, not as a zero-supply chain. This is a stage, and it
-    // is the honest description of one — a single account holds everything until
-    // the distribution is decided, and `--amount` is the only knob.
-    let supply = options.amount.unwrap_or(1_000_000);
-    let producer = identity.address();
-
-    // An allocation is signed by the recipient, because the recipient is who the
-    // allocation is: there is no sender to authorize a genesis from.
+    // The genesis allocates nothing, by decision of 18/12/2026: NOVA is born from
+    // issuance, not from a pre-mined allocation, so nobody holds the supply at
+    // block zero. See `docs/PARAMETROS-ECONOMICOS-2026-12-18.md` §1.
     //
-    // Read back through the same wire form the store uses, so the block that is
-    // signed carries exactly what a restart will read: a genesis body is signed as
-    // an allocation and has to be read as one, and going through the bytes here is
-    // what proves the two paths agree.
-    let transaction =
-        SignedTransaction::sign_allocation(&identity, NETWORK_ID, producer, supply, 0)
-            .map_err(|error| format!("não consegui assinar a alocação: {error}"))?;
-
+    // The header still commits twice: the merkle root covers the (empty) body and
+    // the state root covers the (empty) state it produces. Both are recomputed
+    // rather than assumed, so a restart can check them like any other block.
     let mut block = Block {
         header: BlockHeader {
             height: 0,
@@ -373,16 +361,13 @@ fn genesis(options: &Options) -> Result<(), String> {
             state_root: [0u8; 32],
             timestamp_unix_seconds: now_unix_seconds(),
         },
-        transactions: vec![transaction],
+        transactions: Vec::new(),
     };
 
     block.header.merkle_root = nova_core::merkle::merkle_root(ALGORITHM, &block.transactions)
         .map_err(|error| format!("corpo inválido: {error}"))?;
 
-    let mut allocated = State::new();
-    allocated
-        .credit(producer, supply)
-        .map_err(|error| format!("alocação inválida: {error}"))?;
+    let allocated = State::new();
     block.header.state_root = nova_core::state_root::state_root(ALGORITHM, &allocated)
         .map_err(|error| format!("estado inválido: {error}"))?;
 
@@ -397,10 +382,7 @@ fn genesis(options: &Options) -> Result<(), String> {
     println!("hash      {hash:?}");
     println!("store     {}", options.data_dir.display());
     println!();
-    println!("alocação  {supply} para {}", hex(producer.as_bytes()));
-    println!();
-    println!("um único endereço segura todo o suprimento inicial: é o estado desta etapa,");
-    println!("não uma distribuição decidida");
+    println!("alocação  nenhuma — o suprimento nasce da emissão, não do bloco zero");
     Ok(())
 }
 

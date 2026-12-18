@@ -60,6 +60,42 @@ Estas não são escolhas de direção do projeto: são decisões técnicas tomad
 - Mecanismo de teto de stake por instância + custo por instância (implementação testada da Postura III): **reprovado na simulação em 17/12/2026** (`docs/SIMULADOR-CONCENTRACAO-RESULTADOS.md`). Com o abandono da Postura III, o mecanismo deixa de ter objetivo — fica como resultado negativo registrado, para que ninguém o reproponha sem saber que já foi testado.
 - Identificação opcional de operador com dois regimes de teto (opção 5): **reprovada na simulação em 17/12/2026** (`docs/OPCAO-5-IDENTIFICACAO-OPCIONAL.md` §7). Fragmentar sem declarar domina declarar em todos os cenários; torná-la desvantajosa exigiria punir quem não se identifica, que é a Postura II.
 
+## Decisões econômicas e de consenso aprovadas em 18/12/2026
+
+O fundador aceitou todas as recomendações de
+[`DECISOES-PENDENTES-ENQUETE.md`](DECISOES-PENDENTES-ENQUETE.md). O registro
+completo, com o raciocínio de cada escolha e as consequências no código, está em
+[`PARAMETROS-ECONOMICOS-2026-12-18.md`](PARAMETROS-ECONOMICOS-2026-12-18.md).
+
+- **Suprimento**: teto fixo de **100.000.000 NOVA**, no protocolo. A gênese nasce
+  **vazia**: a moeda nasce só da emissão, não de uma alocação inicial. Uma moeda
+  que nasce com 100% num endereço é uma moeda com dono, e o diferencial da NOVA é
+  não depender de confiança.
+- **Emissão**: **halving a cada 4 anos**, **100% para os validadores**, sem
+  reserva de desenvolvimento nesta etapa.
+- **Depósito mínimo de validador**: **proporcional ao suprimento**, não fixo.
+  Depósito fixo envelhece; proporcional mantém a pergunta certa.
+- **Conjunto de validadores**: **128**, como parâmetro de rede e não constante —
+  é o único tamanho testável numa testnet.
+- **Slashing**: **só double-vote e surround-vote**, valor fixo. **Inatividade não
+  é punida**: pune quem tem internet ruim e premia datacenter.
+- **Sorteio**: **RANDAO**, sem VDF. O ataque do último revelador é um risco
+  conhecido de uma rodada; um VDF é complexidade não auditada.
+- **Épocas**: 32 slots por época, justificação em 2, finalidade em 4 — os números
+  do Ethereum, a mudar só depois de medir.
+- **Modelo C**: métrica é **só uptime de votos** (95% na janela, expulsão após
+  duas janelas seguidas). É a única métrica que a rede mede e qualquer nó
+  verifica sem confiar em oráculo.
+- **Governança**: **NIP + revisão de mantenedores + quórum de validadores**.
+- **Taxa**: **proporcional ao tamanho da transação**, com piso, paga ao
+  **produtor do bloco**. **Sem queima**: queimar torna o teto fixo uma meta
+  móvel.
+- **Pagamento**: **endereço único**, sem identificador de fatura no protocolo.
+  Fatura pertence à camada de aplicação.
+
+Estas decisões **substituem** as pendências 1 a 5 da lista abaixo no que diz
+respeito aos parâmetros; o mecanismo do Gasper continua por escrever.
+
 ## Pendências principais
 
 0. **Postura III — encerrada em 17/12/2026.** A condição de reversão foi acionada no mesmo dia em que a postura foi aprovada, e o fundador decidiu abandoná-la em favor do consenso Gasper (ver linha "Consenso"). O registro abaixo fica como histórico. A simulação não encontrou nenhuma calibração de teto e custo de instância que bloqueie a fragmentação sem excluir operadores pequenos; fragmentar compensa em todos os cenários testados. Em 17/12/2026 o fundador decidiu continuar pela **opção 5**: identificação de operador **opcional**, com teto agregado para quem se identifica e teto por instância para quem não se identifica. **A opção 5 também foi reprovada na simulação em 17/12/2026** ([`OPCAO-5-IDENTIFICACAO-OPCIONAL.md`](OPCAO-5-IDENTIFICACAO-OPCIONAL.md) §7): quem não declara e fragmenta mantém poder igual ao seu capital, enquanto quem declara fica limitado ao teto agregado — a privacidade domina a identificação em todos os cenários. Com o abandono da Postura III em 17/12/2026, a linha de pesquisa de mecanismos anti-concentração está **encerrada**; o consenso aprovado não tem teto por operador.
