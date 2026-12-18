@@ -1,0 +1,35 @@
+Checklist de estado do projeto NOVA — uma criptomoeda em Rust, concorrente descentralizado do Bitcoin, em estágio de protótipo experimental. Documento em português do Brasil, para o fundador ler e decidir. Tom direto, sem marketing; o documento deve ser honesto sobre o que não existe. Título: "NOVA — Checklist de Estado". Subtítulo: "18 de dezembro de 2026 · protótipo experimental".
+
+Estrutura e conteúdo:
+
+1) Sumário no topo: 3 ou 4 números-chave em destaque — 392 testes automatizados verdes; 12 decisões registradas em 18/12/2026; 2 de 12 decisões já implementadas em código; 0 linhas de consenso escritas.
+
+2) Seção "O que está pronto e funcionando" — lista com marca de feito, uma linha cada:
+- Bloco com hash real, encadeado por pai (parent) e altura verificada.
+- Transações assinadas com Ed25519, dentro do bloco; a assinatura entra na árvore de merkle.
+- Árvore de merkle com separação de domínio entre folhas e nós.
+- Estado de contas (saldo e nonce), com raiz de estado comprometida no cabeçalho do bloco.
+- Gênese: o primeiro bloco é autodescritivo; o nó reconstrói a cadeia inteira do disco e recusa gênese que não fecha.
+- Armazenamento persistente com ordem de gravação à prova de queda (bloco durável antes do índice).
+- Rede P2P: mensagens com enquadramento e limite de tamanho, handshake que recusa outra rede, orçamento de blocos por par, classificação de falha (culpa do par ou não).
+- Relay com regra anti-amplificação: só repassa o que aceitou.
+- Transporte TCP real (socket, leitor de quadros, polling).
+- Autoridade de produção: produtor único; multissinatura k-de-n com limiar declarado e não aplicado.
+- Nó executável: comandos genesis, status, produce, validate, address; abre store real e reconstrói do disco.
+- Gênese vazia: a moeda nasce da emissão, não de uma alocação inicial. Ninguém tem saldo no bloco zero.
+
+3) Seção "Decisões tomadas em 18/12/2026" — tabela de duas colunas (Parâmetro | Valor decidido), 12 linhas: teto de suprimento 100.000.000 NOVA fixo; gênese sem alocação; halving a cada 4 anos; emissão 100% para validadores; sem reserva de desenvolvimento nesta etapa; depósito mínimo proporcional ao suprimento; conjunto de 128 validadores (parâmetro, não constante); slashing só double-vote e surround-vote; inatividade não é punida; sorteio RANDAO sem VDF; épocas 32/2/4; Modelo C = só uptime de votos a 95% com expulsão após duas janelas seguidas; governança NIP + revisão de mantenedores + quórum; taxa proporcional ao tamanho com piso, paga ao produtor, sem queima; pagamento por endereço único sem identificador de fatura.
+
+4) Seção "O que falta decidir" — tabela de três colunas (Item | Por que trava o quê | Opções em aberto): tempo de bloco (sem ele o subsídio por bloco não tem valor, e sem subsídio não há validador para testnet); piso da taxa em número (a forma foi decidida, o valor não); proporção exata do depósito mínimo (o mecanismo foi decidido, a fração não); representação decimal da unidade mínima; lista de sementes para descoberta de pares; quem participa da primeira testnet pública.
+
+5) Seção "O que falta fazer" — checklist com caixas vazias, agrupado:
+Código de consenso: escrever o Gasper (justificação e finalidade); sorteio RANDAO; registro de validadores e stake; slashing; elegibilidade pelo Modelo C; emissão e subsídio por bloco; taxa no formato de transação.
+Carteira: chaves, endereços, assinatura offline, histórico, interface.
+Testnet pública: descoberta de pares, sementes, faucet, painel de estado, instruções para terceiros.
+Segurança e processo: SECURITY.md com modelo de ameaça; teste de transação duplicada no mesmo bloco; teste de recuperação matando o processo; cargo audit no CI.
+
+6) Seção "Riscos conhecidos" — lista curta e honesta: concentração de validadores não tem mecanismo (a linha de pesquisa anti-concentração foi encerrada em 17/12/2026 após duas posturas reprovadas em simulação); o consenso é a maior lacuna; a taxa está decidida mas não implementada; não existe carteira; não existe rede pública. E a frase de enquadramento: "não há nada no desenho que impeça a NOVA de durar; também não há ainda uma NOVA funcionando".
+
+7) Rodapé: código em Apache-2.0, documentação em CC BY 4.0; repositório em GitHub, branch prototype/rust-core, último commit a7ede6c; todos os resultados publicados carregam semente, versão da simulação, commit e conjunto completo de parâmetros.
+
+Não inventar números além dos listados. Não usar nomes de pessoas. Formatar para leitura em papel A4.

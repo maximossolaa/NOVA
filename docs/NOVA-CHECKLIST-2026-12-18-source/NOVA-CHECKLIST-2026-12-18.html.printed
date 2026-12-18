@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="pt-BR" data-accent="slate" data-look="minimal" data-design="report-schematic">
+<head><meta charset="utf-8"><title>NOVA — Checklist de Estado</title><link rel="stylesheet" href="system.css"></head>
+<body class="doc">
+
+<div class="doc-head">
+  <div>
+    <p class="kicker">NOVA · protótipo experimental · Rust</p>
+    <h1>NOVA — Checklist de Estado</h1>
+  </div>
+  <div class="meta">18 de dezembro de 2026<br>protótipo experimental</div>
+</div>
+
+<div class="summary-band">
+  <p class="lead">O que existe está testado e roda do disco; o que define uma moeda — o consenso — ainda não foi escrito.</p>
+  <div class="tiles">
+    <div class="tile"><span class="value">392</span><span class="label">testes automatizados verdes</span></div>
+    <div class="tile"><span class="value">12</span><span class="label">decisões registradas em 18/12/2026</span></div>
+    <div class="tile"><span class="value">2 de 12</span><span class="label">decisões já implementadas em código</span></div>
+    <div class="tile"><span class="value">0</span><span class="label">linhas de consenso escritas</span></div>
+  </div>
+</div>
+
+<p>Este documento serve para decidir, não para convencer. Ele separa três coisas que costumam ser misturadas: o que está pronto e testado, o que foi decidido no papel e o que ainda não existe. Nada aqui está em produção, nada está em rede pública e nenhum número além dos registrados abaixo deve ser lido como resultado.</p>
+
+<h2>O que está pronto e funcionando</h2>
+<ul>
+  <li>Bloco com hash real, encadeado por pai (parent) e altura verificada.</li>
+  <li>Transações assinadas com Ed25519, dentro do bloco; a assinatura entra na árvore de merkle.</li>
+  <li>Árvore de merkle com separação de domínio entre folhas e nós.</li>
+  <li>Estado de contas (saldo e nonce), com raiz de estado comprometida no cabeçalho do bloco.</li>
+  <li>Gênese: o primeiro bloco é autodescritivo; o nó reconstrói a cadeia inteira do disco e recusa gênese que não fecha.</li>
+  <li>Armazenamento persistente com ordem de gravação à prova de queda (bloco durável antes do índice).</li>
+  <li>Rede P2P: mensagens com enquadramento e limite de tamanho, handshake que recusa outra rede, orçamento de blocos por par, classificação de falha (culpa do par ou não).</li>
+  <li>Relay com regra anti-amplificação: só repassa o que aceitou.</li>
+  <li>Transporte TCP real (socket, leitor de quadros, polling).</li>
+  <li>Autoridade de produção: produtor único; multissinatura k-de-n com limiar declarado e não aplicado.</li>
+  <li>Nó executável: comandos <b>genesis</b>, <b>status</b>, <b>produce</b>, <b>validate</b>, <b>address</b>; abre store real e reconstrói do disco.</li>
+  <li>Gênese vazia: a moeda nasce da emissão, não de uma alocação inicial. Ninguém tem saldo no bloco zero.</li>
+</ul>
+<p class="small muted">Observação honesta: a multissinatura existe como limiar declarado, mas o limiar não é aplicado na validação de produção.</p>
+
+<h2>Decisões tomadas em 18/12/2026</h2>
+<table class="data">
+  <thead><tr><th>Parâmetro</th><th>Valor decidido</th></tr></thead>
+  <tbody>
+    <tr><td>Teto de suprimento</td><td>100.000.000 NOVA, fixo</td></tr>
+    <tr><td>Gênese</td><td>Sem alocação inicial</td></tr>
+    <tr><td>Halving</td><td>A cada 4 anos</td></tr>
+    <tr><td>Emissão</td><td>100% para validadores</td></tr>
+    <tr><td>Reserva de desenvolvimento</td><td>Nenhuma nesta etapa</td></tr>
+    <tr><td>Depósito mínimo</td><td>Proporcional ao suprimento</td></tr>
+    <tr><td>Conjunto de validadores</td><td>128 validadores (parâmetro, não constante)</td></tr>
+    <tr><td>Slashing</td><td>Só double-vote e surround-vote</td></tr>
+    <tr><td>Inatividade</td><td>Não é punida</td></tr>
+    <tr><td>Sorteio de validadores</td><td>RANDAO sem VDF</td></tr>
+    <tr><td>Épocas</td><td>32 / 2 / 4</td></tr>
+    <tr><td>Elegibilidade (Modelo C)</td><td>Só uptime de votos a 95%, com expulsão após duas janelas seguidas</td></tr>
+    <tr><td>Governança</td><td>NIP + revisão de mantenedores + quórum</td></tr>
+    <tr><td>Taxa</td><td>Proporcional ao tamanho, com piso, paga ao produtor, sem queima</td></tr>
+    <tr><td>Pagamento</td><td>Por endereço único, sem identificador de fatura</td></tr>
+  </tbody>
+</table>
+<p class="small muted">Duas destas decisões estão implementadas em código; as demais existem apenas como registro. O registro é a fonte da verdade deste documento: onde o código diverge, a divergência está listada em "O que falta fazer".</p>
+
+<h2>O que falta decidir</h2>
+<table class="data">
+  <thead><tr><th>Item</th><th>Por que trava o quê</th><th>Opções em aberto</th></tr></thead>
+  <tbody>
+    <tr><td>Tempo de bloco</td><td>Sem ele o subsídio por bloco não tem valor, e sem subsídio não há validador para testnet</td><td>Nenhum valor proposto no registro — a decisão está em aberto</td></tr>
+    <tr><td>Piso da taxa em número</td><td>A forma foi decidida, o valor não</td><td>Valor numérico do piso — em aberto</td></tr>
+    <tr><td>Proporção exata do depósito mínimo</td><td>O mecanismo foi decidido, a fração não</td><td>Fração do suprimento — em aberto</td></tr>
+    <tr><td>Representação decimal da unidade mínima</td><td>Define a precisão de saldo, taxa e subsídio em toda a implementação</td><td>Número de casas decimais — em aberto</td></tr>
+    <tr><td>Lista de sementes para descoberta de pares</td><td>Sem ela não existe rede pública</td><td>Conjunto inicial de sementes — em aberto</td></tr>
+    <tr><td>Quem participa da primeira testnet pública</td><td>Define o escopo de operadores e o suporte necessário</td><td>Critério de participação — em aberto</td></tr>
+  </tbody>
+</table>
+
+<h2>O que falta fazer</h2>
+
+<h3>Código de consenso</h3>
+<ul>
+  <li>Escrever o Gasper (justificação e finalidade).</li>
+  <li>Sorteio RANDAO.</li>
+  <li>Registro de validadores e stake.</li>
+  <li>Slashing.</li>
+  <li>Elegibilidade pelo Modelo C.</li>
+  <li>Emissão e subsídio por bloco.</li>
+  <li>Taxa no formato de transação.</li>
+</ul>
+
+<h3>Carteira</h3>
+<ul>
+  <li>Chaves.</li>
+  <li>Endereços.</li>
+  <li>Assinatura offline.</li>
+  <li>Histórico.</li>
+  <li>Interface.</li>
+</ul>
+
+<h3>Testnet pública</h3>
+<ul>
+  <li>Descoberta de pares.</li>
+  <li>Sementes.</li>
+  <li>Faucet.</li>
+  <li>Painel de estado.</li>
+  <li>Instruções para terceiros.</li>
+</ul>
+
+<h3>Segurança e processo</h3>
+<ul>
+  <li>SECURITY.md com modelo de ameaça.</li>
+  <li>Teste de transação duplicada no mesmo bloco.</li>
+  <li>Teste de recuperação matando o processo.</li>
+  <li><b>cargo audit</b> no CI.</li>
+</ul>
+
+<h2>Riscos conhecidos</h2>
+<ul>
+  <li>Concentração de validadores não tem mecanismo. A linha de pesquisa anti-concentração foi encerrada em 17/12/2026 após duas posturas reprovadas em simulação.</li>
+  <li>O consenso é a maior lacuna: nenhuma linha escrita.</li>
+  <li>A taxa está decidida, mas não implementada.</li>
+  <li>Não existe carteira.</li>
+  <li>Não existe rede pública.</li>
+</ul>
+
+<div class="callout">
+  <p>Não há nada no desenho que impeça a NOVA de durar; também não há ainda uma NOVA funcionando.</p>
+</div>
+
+<div style="margin-top: 2rem; border-top: 1px solid var(--rule, #ccc); padding-top: .75rem;">
+  <p class="small muted">Código em Apache-2.0, documentação em CC BY 4.0. Repositório em GitHub, branch <b>prototype/rust-core</b>, último commit <b>a7ede6c</b>. Todos os resultados publicados carregam semente, versão da simulação, commit e conjunto completo de parâmetros.</p>
+</div>
+
+</body>
+</html>

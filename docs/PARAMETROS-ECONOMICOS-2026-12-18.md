@@ -169,3 +169,45 @@ feitas**:
 - **Descoberta de pares** — a tomada existe, a lista de sementes não.
 - **Consenso Gasper em si** — os parâmetros estão decididos; o mecanismo não está
   escrito.
+
+---
+
+## 9. Decisões de 18/12/2026 — segunda leva
+
+Aceitas todas as recomendações de `DECISOES-PENDENTES-ENQUETE.md` §"Grupo 1".
+
+| Parâmetro | Valor decidido |
+|---|---|
+| Tempo de bloco | **12 segundos** |
+| Piso da taxa | **1 unidade mínima** (constante `MINIMUM_FEE`) |
+| Depósito mínimo de validador | **0,1% do suprimento em circulação** |
+| Unidade mínima | **8 casas decimais** |
+| Quem entra na primeira testnet | **o fundador + 2 a 3 operadores conhecidos**, por convite |
+
+**Por que 12 segundos:** é o tempo testado em produção com dinheiro real, e
+tolera latência de internet doméstica. 6 segundos gera forks demais para uma
+testnet pequena; 30 segundos faz a confirmação parecer travada.
+
+**Por que o piso é 1 unidade mínima:** o piso é anti-spam, não receita. Com 8
+casas decimais, 1 unidade é a menor quantia representável, então nenhum pagamento
+legítimo fica caro por causa dele. A parte proporcional ao tamanho é a taxa que o
+remetente escolhe.
+
+**Por que 0,1% do suprimento:** com teto de 100.000.000, isso é 100.000 NOVA no
+lançamento. Baixo o bastante para um operador pequeno entrar, alto o bastante
+para um atacante precisar comprar 0,1% do bolo por cada validador.
+
+**Por que 8 casas:** cabe com folga em `u128` mesmo com o teto de 100.000.000, e
+nenhuma transação real precisa de 18 casas — 18 só existe no Ethereum por causa
+do EVM, que a NOVA não tem.
+
+**Por que testnet por convite:** rede aberta sem consenso escrito não testa nada
+além de bugs de rede. Com 2 a 3 operadores conhecidos, uma falha de consenso é
+diagnosticável; com estranhos, vira ruído.
+
+### Consequência imediata
+
+Com o tempo de bloco decidido, o subsídio por bloco de §2.1 deixa de estar em
+aberto: são **2.628.000 blocos por era de 4 anos** (12 s × 2.628.000 = 31.536.000 s
+= 365 dias). A repartição exata por era ainda depende de a soma convergir para o
+teto, o que é aritmética a fechar junto com o código de emissão.
