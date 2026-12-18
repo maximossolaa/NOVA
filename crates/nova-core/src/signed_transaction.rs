@@ -175,6 +175,18 @@ impl SignedTransaction {
     ///
     /// The signature must be the recipient's over the allocation itself. The
     /// transfer rule is not applied, because an allocation is not a transfer.
+    /// Reads a signed transaction that was signed as an allocation, for the
+    /// genesis body.
+    ///
+    /// Exists because the two kinds are signed over different preimages: an
+    /// allocation's signature is the recipient's over the allocation, and a
+    /// transfer's is the sender's over the transfer. A reader that treats every
+    /// genesis entry as a transfer therefore rejects an honest genesis.
+    pub fn as_allocation(self) -> Result<Self, SignedTransactionError> {
+        self.verify_allocation()?;
+        Ok(self)
+    }
+
     pub fn verify_allocation(&self) -> Result<(), SignedTransactionError> {
         if self.transaction.sender != self.transaction.recipient {
             return Err(SignedTransactionError::InvalidTransaction(

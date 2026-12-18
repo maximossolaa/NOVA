@@ -186,6 +186,19 @@ impl SignedBlock {
     /// Refuses a block whose two parent fields disagree: hashing it under one of
     /// them would give a valid identity to a block that claims two ancestries.
     pub fn block_hash(&self, algorithm: HashAlgorithm) -> Result<BlockHash, SignedBlockError> {
+        self.block_hash_on(algorithm, &self.network_id)
+    }
+
+    /// The block's hash as computed for `network_id`.
+    ///
+    /// The network is part of the hash preimage, so a block read without knowing
+    /// its network cannot be hashed at all. This is what a reader that took the
+    /// network from the envelope passes in.
+    pub fn block_hash_on(
+        &self,
+        algorithm: HashAlgorithm,
+        network_id: &[u8; 32],
+    ) -> Result<BlockHash, SignedBlockError> {
         if self.block.header.parent != self.parent {
             return Err(SignedBlockError::ParentDisagreement {
                 header: self.block.header.parent,
@@ -195,7 +208,7 @@ impl SignedBlock {
 
         Ok(block_hash_from_body(
             algorithm,
-            &self.network_id,
+            network_id,
             &self.block,
             self.parent,
         )?)
@@ -210,13 +223,22 @@ impl SignedBlock {
         &self,
         algorithm: HashAlgorithm,
     ) -> Result<BlockHash, SignedBlockError> {
+        self.verify_signature_on(algorithm, &self.network_id)
+    }
+
+    /// Verifies the signature against `network_id` instead of the stored one.
+    pub fn verify_signature_on(
+        &self,
+        algorithm: HashAlgorithm,
+        network_id: &[u8; 32],
+    ) -> Result<BlockHash, SignedBlockError> {
         self.block
             .validate_structure()
             .map_err(|error| SignedBlockError::InvalidBlock(error.to_string()))?;
 
-        let block_hash = self.block_hash(algorithm)?;
+        let block_hash = self.block_hash_on(algorithm, network_id)?;
 
-        let message = block_signing_message(algorithm, &self.network_id, &block_hash)?;
+        let message = block_signing_message(algorithm, network_id, &block_hash)?;
 
         self.producer
             .verify_message(&message, &self.signature)

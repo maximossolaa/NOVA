@@ -526,6 +526,19 @@ fn decode_signed_transaction_value(
 }
 
 fn decode_block_value(value: &Value, limits: &ResourceLimits) -> Result<Block, String> {
+    decode_block_value_on(value, limits, &[0u8; 32])
+}
+
+/// Decodes a block body whose transactions were signed for `network_id`.
+///
+/// The network id is not in the body — it is in the signature that carries it —
+/// but an allocation signature is computed over it, so a genesis cannot be read
+/// without knowing which chain it belongs to.
+pub(crate) fn decode_block_value_on(
+    value: &Value,
+    limits: &ResourceLimits,
+    network_id: &[u8; 32],
+) -> Result<Block, String> {
     let fields = extract_fields(value, BLOCK_FIELDS)?;
 
     decode_schema_version(fields[0])?;
@@ -550,8 +563,21 @@ fn decode_block_value(value: &Value, limits: &ResourceLimits) -> Result<Block, S
 
     let mut transactions = Vec::with_capacity(transaction_values.len());
 
+    // A genesis body is signed as an allocation and every other body as a
+    // transfer, so the reader has to know which body it is reading. The decoder
+    // decides the shape and this decides the rule: leaving every entry as a
+    // transfer would make an honest genesis unreadable by the node that wrote it.
+    let genesis = height == 0 && parent.is_none();
+
     for transaction_value in transaction_values {
-        transactions.push(decode_signed_transaction_value(transaction_value)?);
+        let mut signed = decode_signed_transaction_value(transaction_value)?;
+        signed.network_id = *network_id;
+
+        transactions.push(if genesis {
+            signed.as_allocation().map_err(|error| error.to_string())?
+        } else {
+            signed
+        });
     }
 
     let block = Block {

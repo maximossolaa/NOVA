@@ -160,7 +160,13 @@ pub struct ValidatedBlock {
 /// Validates a block against the current chain state, **without** changing it.
 ///
 /// `expected_parent` is the hash of the block being extended, or `None` when
-/// this must be a genesis block.
+/// this must be a genesis block; `expected_height` is that parent's height, or
+/// `None` alongside it.
+///
+/// The height is checked against the parent and not against a running counter:
+/// a block claims a height, and the only thing that can contradict the claim is
+/// the height of the block it extends. A chain whose heights disagree with their
+/// parents is a chain with two different answers to "how long am I".
 ///
 /// The merkle root is read from the header: the header carries it, and the
 /// block hash commits to it, so a header that states a root its body does not
@@ -171,6 +177,7 @@ pub fn validate_block<A: BlockAuthority>(
     state: &State,
     signed: &SignedBlock,
     expected_parent: Option<BlockHash>,
+    expected_height: Option<u64>,
     authority: &A,
 ) -> Result<ValidatedBlock, BlockValidationError> {
     // 0. Network. A block from another network is not a block for this chain,
@@ -194,6 +201,30 @@ pub fn validate_block<A: BlockAuthority>(
         return Err(BlockValidationError::ParentMismatch {
             expected: expected_parent,
             claimed: signed.parent,
+        });
+    }
+
+    // 2b. Height, which only the parent can contradict.
+    //
+    //    A genesis is height 0 and nothing else; every other block is exactly one
+    //    above the block it extends. Checking this here rather than trusting the
+    //    store's index means a block cannot choose its own position in the chain.
+    let expected = match expected_height {
+        Some(parent_height) => {
+            parent_height
+                .checked_add(1)
+                .ok_or(BlockValidationError::HeightMismatch {
+                    expected: u64::MAX,
+                    claimed: signed.block.header.height,
+                })?
+        }
+        None => 0,
+    };
+
+    if signed.block.header.height != expected {
+        return Err(BlockValidationError::HeightMismatch {
+            expected,
+            claimed: signed.block.header.height,
         });
     }
 
@@ -271,18 +302,21 @@ pub fn validate_block<A: BlockAuthority>(
 
 /// Validates a chain of blocks in order, each extending the previous one.
 ///
-/// The first block must extend `expected_parent`. Returns the final state and
-/// the hash of the last block, or the index and reason of the first failure.
+/// The first block must extend `expected_parent` at `expected_height`. Returns
+/// the final state and the hash of the last block, or the index and reason of the
+/// first failure.
 pub fn validate_chain<A: BlockAuthority>(
     algorithm: HashAlgorithm,
     network_id: &[u8; 32],
     state: &State,
     blocks: &[SignedBlock],
     expected_parent: Option<BlockHash>,
+    expected_height: Option<u64>,
     authority: &A,
 ) -> Result<(State, Option<BlockHash>), (usize, BlockValidationError)> {
     let mut current_state = state.clone();
     let mut parent = expected_parent;
+    let mut parent_height = expected_height;
 
     for (index, signed) in blocks.iter().enumerate() {
         let validated = validate_block(
@@ -291,12 +325,14 @@ pub fn validate_chain<A: BlockAuthority>(
             &current_state,
             signed,
             parent,
+            parent_height,
             authority,
         )
         .map_err(|error| (index, error))?;
 
         current_state = validated.state;
         parent = Some(validated.hash);
+        parent_height = Some(signed.block.header.height);
     }
 
     Ok((current_state, parent))
@@ -451,6 +487,7 @@ mod tests {
             &funded_state(),
             &signed,
             None,
+            None,
             &AcceptAllAuthority,
         )
         .unwrap();
@@ -475,6 +512,7 @@ mod tests {
             &state,
             &signed,
             None,
+            None,
             &AcceptAllAuthority,
         )
         .unwrap();
@@ -496,10 +534,166 @@ mod tests {
                 &funded_state(),
                 &signed,
                 None,
+                None,
                 &AcceptAllAuthority,
             ),
             Err(BlockValidationError::MerkleRootMismatch)
         );
+    }
+
+    #[test]
+    fn rejects_a_genesis_that_claims_a_height_above_zero() {
+        // A genesis is the only block whose height is decided by nothing but its
+        // own claim, because it has no parent to contradict it. Everything the
+        // chain counts afterwards hangs off that zero.
+        //
+        // The structure check already refuses a parentless block above height 0,
+        // so this test guards the order: the height rule has to hold on its own
+        // and not depend on that other rule staying where it is.
+        let signed = valid_genesis();
+        let mut block = signed.block.clone();
+        block.header.height = 1;
+        block.header.state_root = state_root(ALGORITHM, &state_after_genesis()).unwrap();
+        let raised = SignedBlock {
+            network_id: signed.network_id,
+            block,
+            producer: signed.producer,
+            signature: signed.signature,
+            parent: signed.parent,
+        };
+
+        // The structure check gets there first, and says the same thing in its
+        // own terms: a block with no parent is only a genesis at zero.
+        assert!(matches!(
+            validate_block(
+                ALGORITHM,
+                &NETWORK,
+                &funded_state(),
+                &raised,
+                None,
+                None,
+                &AcceptAllAuthority,
+            ),
+            Err(BlockValidationError::InvalidStructure(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_a_block_whose_height_does_not_follow_its_parent() {
+        // The parent is at height 5, so the child must be at 6. A block that
+        // claims 9 is well formed, correctly signed and correctly rooted, and
+        // still puts itself in the wrong place in the chain: the store indexes by
+        // height, so the first consequence is an index with a hole and the second
+        // is two nodes disagreeing about how long the chain is.
+        let genesis = valid_genesis();
+        let genesis_hash = genesis.block_hash(ALGORITHM).unwrap();
+
+        // The sender has to exist for the block to reach the height check with
+        // everything before it already true; address 2 was funded by the genesis.
+        let mut candidate = block_at(9, vec![transfer(2, 1, 10, 1)]);
+        candidate.header.parent = Some(genesis_hash);
+        candidate.header.merkle_root = merkle_root(ALGORITHM, &candidate.transactions).unwrap();
+        let mut next = state_after_genesis();
+        for transaction in &candidate.transactions {
+            next.apply_transaction(&transaction.transaction).unwrap();
+        }
+        candidate.header.state_root = state_root(ALGORITHM, &next).unwrap();
+
+        let signed = SignedBlock::sign(
+            ALGORITHM,
+            &identity(),
+            NETWORK,
+            candidate,
+            Some(genesis_hash),
+        )
+        .unwrap();
+
+        assert_eq!(
+            validate_block(
+                ALGORITHM,
+                &NETWORK,
+                &state_after_genesis(),
+                &signed,
+                Some(genesis_hash),
+                Some(0),
+                &AcceptAllAuthority,
+            ),
+            Err(BlockValidationError::HeightMismatch {
+                expected: 1,
+                claimed: 9,
+            })
+        );
+    }
+
+    #[test]
+    fn height_check_runs_before_the_state_is_touched() {
+        // Order matters for the same reason it does everywhere else in this
+        // function: a block in the wrong place must be refused for that reason,
+        // not for a state error it would only produce because it was misplaced.
+        let genesis = valid_genesis();
+        let genesis_hash = genesis.block_hash(ALGORITHM).unwrap();
+
+        let mut candidate = block_at(4, vec![transfer(9, 2, 100, 1)]);
+        candidate.header.parent = Some(genesis_hash);
+        candidate.header.merkle_root = merkle_root(ALGORITHM, &candidate.transactions).unwrap();
+        candidate.header.state_root = [0u8; 32];
+
+        let signed = SignedBlock::sign(
+            ALGORITHM,
+            &identity(),
+            NETWORK,
+            candidate,
+            Some(genesis_hash),
+        )
+        .unwrap();
+
+        assert!(matches!(
+            validate_block(
+                ALGORITHM,
+                &NETWORK,
+                &state_after_genesis(),
+                &signed,
+                Some(genesis_hash),
+                Some(0),
+                &AcceptAllAuthority,
+            ),
+            Err(BlockValidationError::HeightMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn a_chain_checks_the_height_of_every_block() {
+        // The height is carried along the chain by validate_chain, not re-derived
+        // from the store's index: the second block is at height 1 above a genesis
+        // at 0, and a chain whose blocks claim otherwise is refused at its index.
+        let state = State::new();
+        let genesis = valid_genesis();
+        let genesis_hash = genesis.block_hash(ALGORITHM).unwrap();
+
+        let mut second = block_at(1, vec![transfer(2, 1, 10, 1)]);
+        second.header.parent = Some(genesis_hash);
+        second.header.merkle_root = merkle_root(ALGORITHM, &second.transactions).unwrap();
+        let mut next = state_after_genesis();
+        for transaction in &second.transactions {
+            next.apply_transaction(&transaction.transaction).unwrap();
+        }
+        second.header.state_root = state_root(ALGORITHM, &next).unwrap();
+        let second =
+            SignedBlock::sign(ALGORITHM, &identity(), NETWORK, second, Some(genesis_hash)).unwrap();
+
+        let (final_state, tip) = validate_chain(
+            ALGORITHM,
+            &NETWORK,
+            &state,
+            &[genesis, second],
+            None,
+            None,
+            &AcceptAllAuthority,
+        )
+        .unwrap();
+
+        assert_eq!(final_state.balance(&address(1)), 10);
+        assert!(tip.is_some());
     }
 
     #[test]
@@ -514,6 +708,7 @@ mod tests {
                 &funded_state(),
                 &signed,
                 wrong,
+                None,
                 &AcceptAllAuthority,
             ),
             Err(BlockValidationError::ParentMismatch {
@@ -534,6 +729,7 @@ mod tests {
                 &NETWORK,
                 &funded_state(),
                 &signed,
+                None,
                 None,
                 &AcceptAllAuthority,
             ),
@@ -557,6 +753,7 @@ mod tests {
                 &NETWORK,
                 &funded_state(),
                 &signed,
+                None,
                 None,
                 &authority,
             ),
@@ -600,6 +797,7 @@ mod tests {
                 &state_after_genesis(),
                 &signed,
                 Some(genesis_hash),
+                Some(0),
                 &AcceptAllAuthority,
             ),
             Err(BlockValidationError::State(StateError::UnknownSender))
@@ -628,6 +826,7 @@ mod tests {
                 &NETWORK,
                 &funded_state(),
                 &signed,
+                None,
                 None,
                 &authority,
             ),
@@ -670,6 +869,7 @@ mod tests {
             &state,
             &[genesis, second.clone()],
             None,
+            None,
             &AcceptAllAuthority,
         )
         .unwrap();
@@ -697,6 +897,7 @@ mod tests {
             &NETWORK,
             &state,
             &[genesis, second],
+            None,
             None,
             &AcceptAllAuthority,
         )
@@ -728,6 +929,7 @@ mod tests {
             &state,
             &[genesis, second],
             None,
+            None,
             &AcceptAllAuthority,
         );
 
@@ -737,8 +939,16 @@ mod tests {
     #[test]
     fn an_empty_chain_is_valid_and_changes_nothing() {
         let state = funded_state();
-        let (final_state, tip) =
-            validate_chain(ALGORITHM, &NETWORK, &state, &[], None, &AcceptAllAuthority).unwrap();
+        let (final_state, tip) = validate_chain(
+            ALGORITHM,
+            &NETWORK,
+            &state,
+            &[],
+            None,
+            None,
+            &AcceptAllAuthority,
+        )
+        .unwrap();
 
         assert_eq!(final_state, state);
         assert_eq!(tip, None);

@@ -117,14 +117,19 @@ impl Block {
         // as an allocation instead of as a transfer.
         let genesis = matches!((self.header.height, &self.header.parent), (0, None));
 
-        for transaction in &self.transactions {
+        for (index, transaction) in self.transactions.iter().enumerate() {
             let result = if genesis {
                 transaction.verify_allocation()
             } else {
                 transaction.verify()
             };
 
-            result.map_err(|_| ValidationError::UnsignedTransaction)?;
+            result.map_err(|_| {
+                // The index, because "some transaction in this block" is not a
+                // diagnosis: a block can carry many, and the caller has to know
+                // which one to look at.
+                ValidationError::UnsignedTransaction { index }
+            })?;
         }
 
         Ok(())
@@ -138,7 +143,10 @@ pub enum ValidationError {
     GenesisHasParent,
     MissingParent,
     /// A transaction in the block is not correctly signed by its sender.
-    UnsignedTransaction,
+    UnsignedTransaction {
+        /// Position of the offending transaction in the block body.
+        index: usize,
+    },
 }
 
 impl fmt::Display for ValidationError {
@@ -148,8 +156,11 @@ impl fmt::Display for ValidationError {
             Self::ZeroAmount => "transaction amount must be greater than zero",
             Self::GenesisHasParent => "genesis block cannot have a parent",
             Self::MissingParent => "non-genesis block must reference a parent",
-            Self::UnsignedTransaction => {
-                "every transaction in a block must be signed by the account it debits"
+            Self::UnsignedTransaction { index } => {
+                return write!(
+                    f,
+                    "transaction {index} in the block is not signed by the account it debits"
+                )
             }
         };
 

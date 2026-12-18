@@ -27,7 +27,7 @@ use crate::hashing::HashAlgorithm;
 use crate::signed_block::{BlockAuthority, SignedBlock};
 use crate::state::State;
 use crate::store::{BlockStore, StoreError};
-use crate::validation::{validate_block, BlockValidationError};
+use crate::validation::{validate_block, BlockValidationError, ValidatedBlock};
 
 /// What the node does with a block that does not extend its tip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,6 +144,13 @@ pub struct Node<S: BlockStoreLike, A: BlockAuthority> {
     /// the sum is still checked for overflow.
     genesis_cap: u128,
     tip: Option<BlockHash>,
+    /// The height of the tip block, or `None` before a genesis.
+    ///
+    /// Kept beside the tip rather than derived from `chain`, because `chain` is a
+    /// convenience index while this is what `validate_block` needs: a block is
+    /// accepted or refused on the height of the block it extends, and that height
+    /// has to be the one this node actually holds.
+    tip_height: Option<u64>,
     /// Hash and height of every block in the chain, in order.
     chain: Vec<(BlockHash, u64)>,
     state: State,
@@ -220,6 +227,7 @@ impl<S: BlockStoreLike, A: BlockAuthority> Node<S, A> {
             fork_policy: ForkPolicy::Refuse,
             genesis_cap: u128::MAX,
             tip: None,
+            tip_height: None,
             chain: Vec::new(),
             state: State::new(),
         }
@@ -289,6 +297,33 @@ impl<S: BlockStoreLike, A: BlockAuthority> Node<S, A> {
     /// because a block that does not extend the tip cannot be added whatever its
     /// contents, and validating it would spend the expensive work on a block that
     /// is going to be refused anyway.
+    /// The address this node's authority names as producer.
+    ///
+    /// Reported so an operator can see what the node will accept, and so a second
+    /// node can be pointed at the same producer. It is not a permission the node
+    /// grants itself: the authority is what decides.
+    pub fn authority(&self) -> &A {
+        &self.authority
+    }
+
+    /// Validates a block against this node's chain state, changing nothing.
+    ///
+    /// The same checks `accept_block` runs, minus the store: a block that passes
+    /// here is one this node would take, unless the store fails on it. Separate
+    /// from `accept_block` because a node that answers "would I accept this" has
+    /// to answer it without writing.
+    pub fn preview(&self, signed: &SignedBlock) -> Result<ValidatedBlock, BlockValidationError> {
+        validate_block(
+            self.algorithm,
+            &self.network_id,
+            &self.state,
+            signed,
+            self.tip,
+            self.tip_height,
+            &self.authority,
+        )
+    }
+
     pub fn accept_block(&mut self, signed: SignedBlock) -> Result<Accepted, NodeError> {
         let hash = signed.block_hash(self.algorithm)?;
 
@@ -321,6 +356,7 @@ impl<S: BlockStoreLike, A: BlockAuthority> Node<S, A> {
             &self.state,
             &signed,
             self.tip,
+            self.tip_height,
             &self.authority,
         )?;
 
@@ -333,6 +369,7 @@ impl<S: BlockStoreLike, A: BlockAuthority> Node<S, A> {
         }
 
         self.tip = Some(hash);
+        self.tip_height = Some(height);
         self.chain.push((hash, height));
         self.state = validated.state;
 
@@ -360,6 +397,7 @@ impl<S: BlockStoreLike, A: BlockAuthority> Node<S, A> {
         let mut height = 0u64;
         let mut state = State::new();
         let mut parent: Option<BlockHash> = None;
+        let mut parent_height: Option<u64> = None;
         let mut stored_blocks = 0usize;
 
         while let Some(hash) = node.store.hash_at_height(height)? {
@@ -410,6 +448,7 @@ impl<S: BlockStoreLike, A: BlockAuthority> Node<S, A> {
                 &state,
                 &signed,
                 parent,
+                parent_height,
                 &node.authority,
             )
             .map_err(|error| NodeError::CorruptChain {
@@ -418,6 +457,7 @@ impl<S: BlockStoreLike, A: BlockAuthority> Node<S, A> {
 
             state = validated.state;
             parent = Some(hash);
+            parent_height = Some(height);
             node.chain.push((hash, height));
 
             height += 1;
@@ -522,7 +562,7 @@ mod tests {
     use std::collections::HashMap;
     use std::path::PathBuf;
 
-    const NETWORK: [u8; 32] = [9u8; 32];
+    const NETWORK: [u8; 32] = crate::test_support::TEST_NETWORK;
     const ALGORITHM: HashAlgorithm = HashAlgorithm::Blake3;
 
     fn identity() -> Identity {
@@ -769,7 +809,9 @@ mod tests {
             genesis_hash,
             1,
             node.state(),
-            vec![crate::test_support::signed_transfer(1, 3, 400, 1)],
+            vec![crate::test_support::signed_transfer_on(
+                NETWORK, 1, 3, 400, 1,
+            )],
         );
         let second_hash = second.block_hash(ALGORITHM).unwrap();
 
@@ -829,7 +871,9 @@ mod tests {
         let mut bad = child(
             genesis_hash,
             1,
-            vec![crate::test_support::signed_transfer(1, 3, 400, 1)],
+            vec![crate::test_support::signed_transfer_on(
+                NETWORK, 1, 3, 400, 1,
+            )],
         );
         bad.block.header.state_root = state_root(ALGORITHM, node.state()).unwrap();
         bad = SignedBlock::sign(
@@ -883,7 +927,9 @@ mod tests {
             genesis_hash,
             1,
             node.state(),
-            vec![crate::test_support::signed_transfer(1, 3, 400, 1)],
+            vec![crate::test_support::signed_transfer_on(
+                NETWORK, 1, 3, 400, 1,
+            )],
         );
         let second_hash = second.block_hash(ALGORITHM).unwrap();
         node.accept_block(second).unwrap();
@@ -919,7 +965,7 @@ mod tests {
             genesis_hash,
             2,
             node.state(),
-            vec![crate::test_support::signed_transfer(1, 3, 1, 1)],
+            vec![crate::test_support::signed_transfer_on(NETWORK, 1, 3, 1, 1)],
         );
         let orphan_hash = orphan.block_hash(ALGORITHM).unwrap();
         // Only the block is written, not the index entry at height 2: the node
@@ -1023,7 +1069,7 @@ mod tests {
         let mut bad = child(
             genesis_hash,
             1,
-            vec![crate::test_support::signed_transfer(1, 3, 1, 1)],
+            vec![crate::test_support::signed_transfer_on(NETWORK, 1, 3, 1, 1)],
         );
         bad.block.header.state_root = state_root(ALGORITHM, node.state()).unwrap();
         bad = SignedBlock::sign(

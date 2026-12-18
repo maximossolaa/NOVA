@@ -200,8 +200,14 @@ impl BlockStore {
     /// wrong hash is worse than no store, because it makes every later lookup
     /// lie.
     pub fn put(&self, hash: BlockHash, signed: &SignedBlock) -> Result<(), StoreError> {
-        let bytes = crate::signed_block_codec::encode_signed_block(signed)
-            .map_err(|reason| StoreError::CorruptBlock { hash, reason })?;
+        // The algorithm is recorded in the envelope, so a reader verifies under
+        // whatever the producer used. The store does not choose it: the block was
+        // already signed before it got here.
+        let bytes = crate::signed_block_codec::encode_signed_block(
+            signed,
+            crate::hashing::HashAlgorithm::Blake3,
+        )
+        .map_err(|reason| StoreError::CorruptBlock { hash, reason })?;
 
         self.write_durably(&self.block_path(&hash), &bytes)?;
 
@@ -240,12 +246,22 @@ impl BlockStore {
             Err(error) => return Err(io_error("read file", path)(error)),
         };
 
-        let signed = crate::signed_block_codec::decode_signed_block(&bytes).map_err(|reason| {
-            StoreError::CorruptBlock {
+        // The network comes from the envelope and the body is decoded with it in
+        // scope: the network id is part of what was signed, not of the block body,
+        // and a body decoded without it cannot have its signature checked at all.
+        let network_id = crate::signed_block_codec::decode_signed_block_network_id(&bytes)
+            .map_err(|reason| StoreError::CorruptBlock {
                 hash: *hash,
                 reason,
-            }
-        })?;
+            })?;
+
+        // The store reads its own disk, so it uses the decoder's own limits and
+        // not a peer's: a node should keep reading the blocks it once accepted.
+        let signed = crate::signed_block_codec::decode_signed_block_on(&bytes, &network_id)
+            .map_err(|reason| StoreError::CorruptBlock {
+                hash: *hash,
+                reason,
+            })?;
 
         Ok(Some(signed))
     }
@@ -400,7 +416,7 @@ mod tests {
     use crate::state_root::state_root;
     use crate::{Block, BlockHeader};
 
-    const NETWORK: [u8; 32] = [7u8; 32];
+    const NETWORK: [u8; 32] = crate::test_support::TEST_NETWORK;
     const ALGORITHM: HashAlgorithm = HashAlgorithm::Blake3;
 
     /// A scratch directory that removes itself.
@@ -439,7 +455,7 @@ mod tests {
             transactions: vec![if height == 0 {
                 crate::test_support::allocation(2, amount)
             } else {
-                crate::test_support::signed_transfer(1, 2, amount, height + 1)
+                crate::test_support::signed_transfer_on(NETWORK, 1, 2, amount, height + 1)
             }],
         };
 

@@ -17,7 +17,6 @@ use cbor2::Value;
 use serde::{Serialize, Serializer};
 
 use crate::block::BlockHash;
-use crate::decoding::decode_block_with_limits;
 use crate::identity::{PublicKey, Signature};
 use crate::resource_limits::ResourceLimits;
 use crate::serialization::{decode_deterministic_cbor_with_limits, SignedTransactionWire};
@@ -53,6 +52,13 @@ impl Serialize for ByteString<'_> {
 #[derive(Serialize)]
 struct SignedBlockWire<'a> {
     schema_version: u64,
+    /// The hash algorithm the signature covers.
+    ///
+    /// Without it, a reader has to guess, and a reader that guesses wrong refuses
+    /// every honest block produced under the other algorithm. The algorithm is
+    /// inside the signing preimage, so naming it here does not weaken anything:
+    /// changing it breaks the signature.
+    hash_algorithm: u64,
     network_id: ByteString<'a>,
     producer: ByteString<'a>,
     signature: ByteString<'a>,
@@ -92,10 +98,18 @@ fn codec_error(message: impl ToString) -> String {
     message.to_string()
 }
 
-/// Encodes a signed block into deterministic CBOR.
-pub fn encode_signed_block(signed: &SignedBlock) -> Result<Vec<u8>, String> {
+/// Encodes a signed block into deterministic CBOR under `algorithm`.
+///
+/// The algorithm is a parameter because it is what the signature covers, and the
+/// signature does not name it: a block signed under one algorithm and encoded as
+/// another would be a block whose signature nothing can verify.
+pub fn encode_signed_block(
+    signed: &SignedBlock,
+    algorithm: crate::hashing::HashAlgorithm,
+) -> Result<Vec<u8>, String> {
     let wire = SignedBlockWire {
         schema_version: SIGNED_BLOCK_WIRE_VERSION,
+        hash_algorithm: algorithm_tag(algorithm),
         network_id: ByteString(&signed.network_id),
         producer: ByteString(signed.producer.as_bytes()),
         signature: ByteString(signed.signature.as_bytes()),
@@ -127,6 +141,42 @@ pub fn encode_signed_block(signed: &SignedBlock) -> Result<Vec<u8>, String> {
     cbor2::to_canonical_vec(&wire).map_err(codec_error)
 }
 
+/// Reads the network id a stored block was signed for, without validating it.
+///
+/// The network id lives in the signed envelope, not in the block body, so a reader
+/// that decodes only the body cannot check a signature. This is what the store uses
+/// to read back a block it wrote: the envelope carries the network, and the body is
+/// decoded with that network in scope.
+pub fn decode_signed_block_algorithm(
+    bytes: &[u8],
+) -> Result<crate::hashing::HashAlgorithm, String> {
+    let value: Value = cbor2::from_slice(bytes).map_err(codec_error)?;
+
+    let fields = extract_fields(&value)?;
+
+    match decode_u64_field(&fields, "hash_algorithm")? {
+        1 => Ok(crate::hashing::HashAlgorithm::Sha256),
+        2 => Ok(crate::hashing::HashAlgorithm::Blake3),
+        other => Err(format!("unsupported hash algorithm tag {other}")),
+    }
+}
+
+pub fn decode_signed_block_network_id(bytes: &[u8]) -> Result<[u8; 32], String> {
+    let value: Value = cbor2::from_slice(bytes).map_err(codec_error)?;
+
+    let fields = extract_fields(&value)?;
+
+    let schema_version = decode_u64_field(&fields, "schema_version")?;
+
+    if schema_version != SIGNED_BLOCK_WIRE_VERSION {
+        return Err(format!(
+            "unsupported signed block schema version {schema_version}"
+        ));
+    }
+
+    decode_fixed::<32>(&fields, "network_id")
+}
+
 /// Decodes a signed block from deterministic CBOR.
 ///
 /// The result is verified before it is returned: a decoded block whose signature
@@ -147,6 +197,26 @@ pub fn decode_signed_block_with_limits(
     bytes: &[u8],
     limits: &ResourceLimits,
 ) -> Result<SignedBlock, String> {
+    let network_id = decode_signed_block_network_id(bytes)?;
+
+    decode_signed_block_on_with_limits(bytes, &network_id, limits)
+}
+
+/// Decodes a signed block that belongs to `network_id`.
+///
+/// The caller supplies the network because a body cannot be read without it: an
+/// allocation signature covers the network id, and the id is in the envelope, not
+/// in the body. Passing the envelope's own id is what `decode_signed_block` does.
+pub fn decode_signed_block_on(bytes: &[u8], network_id: &[u8; 32]) -> Result<SignedBlock, String> {
+    decode_signed_block_on_with_limits(bytes, network_id, &limits())
+}
+
+/// Decodes a signed block that belongs to `network_id`, under caller-chosen limits.
+pub fn decode_signed_block_on_with_limits(
+    bytes: &[u8],
+    network_id: &[u8; 32],
+    limits: &ResourceLimits,
+) -> Result<SignedBlock, String> {
     let value: Value = decode_deterministic_cbor_with_limits(bytes, limits)?;
 
     let fields = extract_fields(&value)?;
@@ -159,12 +229,12 @@ pub fn decode_signed_block_with_limits(
         ));
     }
 
-    let network_id = decode_fixed::<32>(&fields, "network_id")?;
-
     let producer = PublicKey::from_bytes(decode_fixed::<32>(&fields, "producer")?)
         .map_err(|error| error.to_string())?;
 
     let signature = Signature::from_bytes(decode_fixed::<64>(&fields, "signature")?);
+
+    let algorithm_tag = decode_u64_field(&fields, "hash_algorithm")?;
 
     let parent = match fields.get("parent") {
         Some(Value::Null) | None => None,
@@ -181,12 +251,12 @@ pub fn decode_signed_block_with_limits(
     // The block is re-encoded and handed to the block decoder so that the block
     // has exactly one decoder. Two decoders for one format is two chances to
     // disagree about what a block is.
-    let block_bytes = cbor2::to_canonical_vec(block_value).map_err(codec_error)?;
-    let block = decode_block_with_limits(&block_bytes, limits).map_err(codec_error)?;
+    let block = crate::decoding::decode_block_value_on(block_value, limits, network_id)
+        .map_err(codec_error)?;
 
     let signed = SignedBlock {
         block,
-        network_id,
+        network_id: *network_id,
         producer,
         signature,
         parent,
@@ -201,11 +271,28 @@ pub fn decode_signed_block_with_limits(
         ));
     }
 
+    // The algorithm the signature covers is the one the producer used, not the one
+    // this reader happens to prefer: a node that verified under its own choice
+    // would refuse every block produced under another. The envelope names it.
+    let algorithm = match algorithm_tag {
+        1 => crate::hashing::HashAlgorithm::Sha256,
+        2 => crate::hashing::HashAlgorithm::Blake3,
+        other => return Err(format!("unsupported hash algorithm tag {other}")),
+    };
+
     signed
-        .verify_signature(crate::hashing::HashAlgorithm::Blake3)
+        .verify_signature_on(algorithm, network_id)
         .map_err(|error| error.to_string())?;
 
     Ok(signed)
+}
+
+/// Stable number for a hash algorithm, matching the signing preimage's tag.
+fn algorithm_tag(algorithm: crate::hashing::HashAlgorithm) -> u64 {
+    match algorithm {
+        crate::hashing::HashAlgorithm::Sha256 => 1,
+        crate::hashing::HashAlgorithm::Blake3 => 2,
+    }
 }
 
 fn extract_fields(value: &Value) -> Result<BTreeMap<String, &Value>, String> {
@@ -216,6 +303,7 @@ fn extract_fields(value: &Value) -> Result<BTreeMap<String, &Value>, String> {
 
     let expected = [
         "schema_version",
+        "hash_algorithm",
         "network_id",
         "producer",
         "signature",
@@ -289,7 +377,7 @@ mod tests {
     use crate::state_root::state_root;
     use crate::{Block, BlockHeader};
 
-    const NETWORK: [u8; 32] = [8u8; 32];
+    const NETWORK: [u8; 32] = crate::test_support::TEST_NETWORK;
     const ALGORITHM: HashAlgorithm = HashAlgorithm::Blake3;
 
     fn identity() -> Identity {
@@ -310,7 +398,7 @@ mod tests {
             transactions: vec![if height == 0 {
                 crate::test_support::allocation(2, amount)
             } else {
-                crate::test_support::signed_transfer(1, 2, amount, height + 1)
+                crate::test_support::signed_transfer_on(NETWORK, 1, 2, amount, height + 1)
             }],
         };
 
@@ -337,7 +425,7 @@ mod tests {
     #[test]
     fn round_trips() {
         let original = signed_block(0, 100);
-        let bytes = encode_signed_block(&original).unwrap();
+        let bytes = encode_signed_block(&original, ALGORITHM).unwrap();
         let decoded = decode_signed_block(&bytes).unwrap();
         assert_eq!(decoded, original);
     }
@@ -352,7 +440,9 @@ mod tests {
                 state_root: [0u8; 32],
                 timestamp_unix_seconds: 1_700_000_001,
             },
-            transactions: vec![crate::test_support::signed_transfer(1, 2, 50, 1)],
+            transactions: vec![crate::test_support::signed_transfer_on(
+                NETWORK, 1, 2, 50, 1,
+            )],
         };
         block.header.merkle_root = merkle_root(ALGORITHM, &block.transactions).unwrap();
 
@@ -365,7 +455,7 @@ mod tests {
         )
         .unwrap();
 
-        let bytes = encode_signed_block(&original).unwrap();
+        let bytes = encode_signed_block(&original, ALGORITHM).unwrap();
         let decoded = decode_signed_block(&bytes).unwrap();
         assert_eq!(decoded, original);
     }
@@ -374,8 +464,8 @@ mod tests {
     fn encoding_is_deterministic() {
         let original = signed_block(0, 100);
         assert_eq!(
-            encode_signed_block(&original).unwrap(),
-            encode_signed_block(&original).unwrap()
+            encode_signed_block(&original, ALGORITHM).unwrap(),
+            encode_signed_block(&original, ALGORITHM).unwrap()
         );
     }
 
@@ -384,7 +474,7 @@ mod tests {
         // serde renders `&[u8]` as an array of integers by default, which is
         // larger and a different CBOR type. The newtype exists to prevent it.
         let original = signed_block(0, 100);
-        let bytes = encode_signed_block(&original).unwrap();
+        let bytes = encode_signed_block(&original, ALGORITHM).unwrap();
         let value: Value = decode_deterministic_cbor_with_limits(&bytes, &limits()).unwrap();
 
         let Value::Map(entries) = value else {
@@ -407,7 +497,7 @@ mod tests {
     fn rejects_a_tampered_signature() {
         let original = signed_block(0, 100);
         let mut value: Value = decode_deterministic_cbor_with_limits(
-            &encode_signed_block(&original).unwrap(),
+            &encode_signed_block(&original, ALGORITHM).unwrap(),
             &limits(),
         )
         .unwrap();
@@ -430,7 +520,7 @@ mod tests {
     fn rejects_a_tampered_block_body() {
         let original = signed_block(0, 100);
         let mut value: Value = decode_deterministic_cbor_with_limits(
-            &encode_signed_block(&original).unwrap(),
+            &encode_signed_block(&original, ALGORITHM).unwrap(),
             &limits(),
         )
         .unwrap();
@@ -457,7 +547,7 @@ mod tests {
     fn rejects_an_unknown_field() {
         let original = signed_block(0, 100);
         let mut value: Value = decode_deterministic_cbor_with_limits(
-            &encode_signed_block(&original).unwrap(),
+            &encode_signed_block(&original, ALGORITHM).unwrap(),
             &limits(),
         )
         .unwrap();
@@ -474,7 +564,7 @@ mod tests {
     fn rejects_a_missing_field() {
         let original = signed_block(0, 100);
         let mut value: Value = decode_deterministic_cbor_with_limits(
-            &encode_signed_block(&original).unwrap(),
+            &encode_signed_block(&original, ALGORITHM).unwrap(),
             &limits(),
         )
         .unwrap();
@@ -491,7 +581,7 @@ mod tests {
     fn rejects_a_wrong_schema_version() {
         let original = signed_block(0, 100);
         let mut value: Value = decode_deterministic_cbor_with_limits(
-            &encode_signed_block(&original).unwrap(),
+            &encode_signed_block(&original, ALGORITHM).unwrap(),
             &limits(),
         )
         .unwrap();
@@ -512,7 +602,7 @@ mod tests {
     fn rejects_a_block_whose_two_parents_disagree() {
         let original = signed_block(1, 100);
         let mut value: Value = decode_deterministic_cbor_with_limits(
-            &encode_signed_block(&original).unwrap(),
+            &encode_signed_block(&original, ALGORITHM).unwrap(),
             &limits(),
         )
         .unwrap();
@@ -531,7 +621,7 @@ mod tests {
 
     #[test]
     fn rejects_a_truncated_document() {
-        let bytes = encode_signed_block(&signed_block(0, 100)).unwrap();
+        let bytes = encode_signed_block(&signed_block(0, 100), ALGORITHM).unwrap();
 
         for length in [0, 1, bytes.len() / 2] {
             assert!(decode_signed_block(&bytes[..length]).is_err());
@@ -542,7 +632,7 @@ mod tests {
     fn rejects_a_producer_of_the_wrong_length() {
         let original = signed_block(0, 100);
         let mut value: Value = decode_deterministic_cbor_with_limits(
-            &encode_signed_block(&original).unwrap(),
+            &encode_signed_block(&original, ALGORITHM).unwrap(),
             &limits(),
         )
         .unwrap();

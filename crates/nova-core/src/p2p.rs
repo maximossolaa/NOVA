@@ -270,7 +270,7 @@ fn encode_payload(message: &Message) -> Result<Vec<u8>, String> {
         Message::Block(signed) => {
             payload.push(tag::BLOCK);
 
-            let bytes = encode_signed_block(signed)?;
+            let bytes = encode_signed_block(signed, crate::hashing::HashAlgorithm::Blake3)?;
             let length =
                 u32::try_from(bytes.len()).map_err(|_| "block too long to encode".to_string())?;
 
@@ -720,7 +720,7 @@ mod tests {
     use crate::state_root::state_root;
     use crate::{Block, BlockHeader};
 
-    const NETWORK: [u8; 32] = [3u8; 32];
+    const NETWORK: [u8; 32] = crate::test_support::TEST_NETWORK;
     const OTHER_NETWORK: [u8; 32] = [4u8; 32];
     const ALGORITHM: HashAlgorithm = HashAlgorithm::Blake3;
 
