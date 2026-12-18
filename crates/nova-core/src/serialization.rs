@@ -103,13 +103,7 @@ pub fn encode_block(block: &Block) -> Result<Vec<u8>, String> {
     let transactions = block
         .transactions
         .iter()
-        .map(|transaction| TransactionWire {
-            schema_version: SCHEMA_VERSION,
-            sender: ByteString(transaction.sender.as_bytes()),
-            recipient: ByteString(transaction.recipient.as_bytes()),
-            amount: transaction.amount,
-            nonce: transaction.nonce,
-        })
+        .map(SignedTransactionWire::from)
         .collect();
 
     let wire = BlockWire {
@@ -229,7 +223,7 @@ impl Serialize for ByteString<'_> {
 }
 
 #[derive(Serialize)]
-struct TransactionWire<'a> {
+pub(crate) struct TransactionWire<'a> {
     schema_version: u64,
     // Raw 32-byte addresses, not text: fixed width, no spelling ambiguity, and
     // smaller than the `nova:...` form they used to be written as.
@@ -237,6 +231,38 @@ struct TransactionWire<'a> {
     recipient: ByteString<'a>,
     amount: u128,
     nonce: u64,
+}
+
+/// One transaction as it travels inside a block: the transfer, the key that
+/// signed it, and the signature.
+///
+/// The key is carried rather than looked up from the sender address, because an
+/// address is a hash and a hash cannot be turned back into a key. Verification
+/// then needs one comparison (`public_key.address() == sender`), which is what
+/// makes the address in the transaction a claim the signature backs.
+#[derive(Serialize)]
+pub(crate) struct SignedTransactionWire<'a> {
+    schema_version: u64,
+    transaction: TransactionWire<'a>,
+    public_key: ByteString<'a>,
+    signature: ByteString<'a>,
+}
+
+impl<'a> From<&'a crate::signed_transaction::SignedTransaction> for SignedTransactionWire<'a> {
+    fn from(signed: &'a crate::signed_transaction::SignedTransaction) -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            transaction: TransactionWire {
+                schema_version: SCHEMA_VERSION,
+                sender: ByteString(signed.transaction.sender.as_bytes()),
+                recipient: ByteString(signed.transaction.recipient.as_bytes()),
+                amount: signed.transaction.amount,
+                nonce: signed.transaction.nonce,
+            },
+            public_key: ByteString(signed.public_key.as_bytes()),
+            signature: ByteString(signed.signature.as_bytes()),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -249,7 +275,7 @@ struct BlockWire<'a> {
     merkle_root: ByteString<'a>,
     state_root: ByteString<'a>,
     timestamp_unix_seconds: u64,
-    transactions: Vec<TransactionWire<'a>>,
+    transactions: Vec<SignedTransactionWire<'a>>,
 }
 
 #[cfg(test)]
@@ -274,6 +300,10 @@ mod tests {
         }
     }
 
+    fn sample_signed_transaction() -> crate::signed_transaction::SignedTransaction {
+        crate::test_support::signed_transfer(1, 2, 100, 1)
+    }
+
     fn sample_block() -> Block {
         Block {
             header: BlockHeader {
@@ -283,7 +313,9 @@ mod tests {
                 state_root: [0u8; 32],
                 timestamp_unix_seconds: 1,
             },
-            transactions: vec![sample_transaction()],
+            // A height-0 block with no parent is a genesis, and a genesis body is
+            // the initial allocation, not a transfer.
+            transactions: vec![crate::test_support::allocation(2, 100)],
         }
     }
 
@@ -291,8 +323,12 @@ mod tests {
         ResourceLimits {
             max_cbor_bytes,
             max_transactions_per_block: 2,
-            max_string_bytes: 32,
-            max_cbor_depth: 3,
+            // 32 bytes covered an address; a signature is 64, so the string
+            // budget has to cover the largest fixed-width field a block carries.
+            max_string_bytes: 64,
+            // A block holds a signed transaction, which is a map inside a map:
+            // block -> transaction -> transfer. Three levels are no longer enough.
+            max_cbor_depth: 4,
             // Test fixture budget for complete nested transaction and block CBOR.
             max_collection_items: 100,
         }
@@ -396,37 +432,30 @@ mod tests {
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
 
-        // The header now carries the parent as a typed hash or null, and the
-        // merkle root as a byte string. Map keys are in canonical order
-        // (length first, then bytewise), which is why `parent` sorts before
-        // `merkle_root` and `timestamp_unix_seconds` sorts last.
+        // The header carries the parent as a typed hash or null, the merkle root
+        // and state root as byte strings, and each transaction now carries its
+        // own key and signature: a block commits to the proof, not only to the
+        // transfer. Map keys are in canonical order (length first, then
+        // bytewise), which is why `parent` sorts before `state_root`.
+        //
+        // Regenerated when transactions became signed. The old vector described
+        // a format that could carry an unsigned transfer, and keeping it would
+        // have pinned the wire to the shape the review found unsafe.
         let expected = concat!(
-            "a7",
-            "66686569676874",
-            "00",
-            "66706172656e74",
-            "f6",
-            "6a73746174655f726f6f74",
-            "58200000000000000000000000000000000000000000000000000000000000000000",
-            "6b6d65726b6c655f726f6f74",
-            "58200000000000000000000000000000000000000000000000000000000000000000",
-            "6c7472616e73616374696f6e73",
-            "81",
-            "a5",
-            "656e6f6e6365",
-            "07",
-            "66616d6f756e74",
-            "1864",
-            "6673656e646572",
-            "58200101010101010101010101010101010101010101010101010101010101010101",
-            "69726563697069656e74",
-            "58200202020202020202020202020202020202020202020202020202020202020202",
-            "6e736368656d615f76657273696f6e",
-            "01",
-            "6e736368656d615f76657273696f6e",
-            "01",
-            "7674696d657374616d705f756e69785f7365636f6e6473",
-            "01"
+            "a7666865696768740066706172656e74f66a73746174655f726f6f7458200000",
+            "0000000000000000000000000000000000000000000000000000000000006b6d",
+            "65726b6c655f726f6f7458200000000000000000000000000000000000000000",
+            "0000000000000000000000006c7472616e73616374696f6e7381a4697369676e",
+            "61747572655840b12c91e603c3b9ba11f7ab3a0a30366decda1dde49e3305050",
+            "89075752b332958e06d3eb0aeba4dd70fe7871a701014df7fe917c8b74cfbbb6",
+            "2dc975c92521096a7075626c69635f6b657958208139770ea87d175f56a35466",
+            "c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b3946b7472616e73616374696f6e",
+            "a5656e6f6e63650166616d6f756e7418646673656e6465725820c751de9c4652",
+            "08c97d916e20ef38d8e823e8c73cecf5d980c4af1d7fc07d71b7697265636970",
+            "69656e745820c751de9c465208c97d916e20ef38d8e823e8c73cecf5d980c4af",
+            "1d7fc07d71b76e736368656d615f76657273696f6e016e736368656d615f7665",
+            "7273696f6e016e736368656d615f76657273696f6e017674696d657374616d70",
+            "5f756e69785f7365636f6e647301",
         );
 
         assert_eq!(actual, expected);
@@ -600,7 +629,10 @@ mod tests {
 
     #[test]
     fn limited_validation_rejects_excessive_depth() {
-        let bytes = [0x81, 0x81, 0x81, 0x81, 0x01];
+        // One array deeper than the budget allows. The budget moved from 3 to 4
+        // when a block started carrying signed transactions, so the sample has to
+        // move with it; what is being tested is the limit, not the number.
+        let bytes = [0x81, 0x81, 0x81, 0x81, 0x81, 0x01];
         let limits = test_limits(100);
 
         assert!(validate_deterministic_cbor_with_limits(&bytes, &limits).is_err());
@@ -831,18 +863,20 @@ mod tests {
     #[test]
     fn limited_block_hash_accepts_valid_block() {
         let block = sample_block();
-        let limits = test_limits(1_000);
+        // A signed transaction is larger than a bare transfer by a key and a
+        // signature, so the fixture budget has to cover the real wire size.
+        let limits = test_limits(2_048);
 
         let result = hash_block_cbor_with_limits(&block, HashAlgorithm::Blake3, &limits);
 
-        assert!(result.is_ok());
+        assert!(result.is_ok(), "{result:?}");
     }
 
     #[test]
     fn limited_block_hash_rejects_too_many_transactions() {
         let mut block = sample_block();
-        block.transactions.push(sample_transaction());
-        block.transactions.push(sample_transaction());
+        block.transactions.push(sample_signed_transaction());
+        block.transactions.push(sample_signed_transaction());
 
         let limits = test_limits(10_000);
 
@@ -873,7 +907,15 @@ mod tests {
 
         let result = hash_block_cbor_with_limits(&block, HashAlgorithm::Blake3, &limits);
 
-        assert!(result.unwrap_err().contains("CborTooLarge"));
+        // Either budget can refuse first now that a block carries signatures: a
+        // signature is 64 bytes, so a one-byte budget is exceeded by the size
+        // check and a small-but-nonzero one by the string check. Both are the
+        // limit doing its job.
+        let error = result.unwrap_err();
+        assert!(
+            error.contains("CborTooLarge") || error.contains("StringTooLarge"),
+            "{error}"
+        );
     }
 
     #[test]

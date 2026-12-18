@@ -44,6 +44,7 @@ use std::fmt;
 
 use crate::block::BlockHash;
 use crate::identity::Address;
+use crate::signed_transaction::SignedTransaction;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Transaction {
@@ -89,7 +90,13 @@ pub struct BlockHeader {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block {
     pub header: BlockHeader,
-    pub transactions: Vec<Transaction>,
+    /// The transactions, each carrying the signature of the account it spends.
+    ///
+    /// This is `SignedTransaction`, not `Transaction`, and that is the point: a
+    /// block used to carry bare transfers, so a producer could move any balance
+    /// without the owner signing anything. The signature is the only thing that
+    /// makes a transfer a statement by the account it debits.
+    pub transactions: Vec<SignedTransaction>,
 }
 
 impl Block {
@@ -101,8 +108,23 @@ impl Block {
             _ => {}
         }
 
+        // Each signed transaction checks itself: the transfer's structure and
+        // the signature over it. A block is not well formed if one of the
+        // statements inside it is not.
+        //
+        // A genesis is the exception, and it is the only one: its body is the
+        // initial allocation, not a list of transfers, so each entry is verified
+        // as an allocation instead of as a transfer.
+        let genesis = matches!((self.header.height, &self.header.parent), (0, None));
+
         for transaction in &self.transactions {
-            transaction.validate_structure()?;
+            let result = if genesis {
+                transaction.verify_allocation()
+            } else {
+                transaction.verify()
+            };
+
+            result.map_err(|_| ValidationError::UnsignedTransaction)?;
         }
 
         Ok(())
@@ -115,6 +137,8 @@ pub enum ValidationError {
     ZeroAmount,
     GenesisHasParent,
     MissingParent,
+    /// A transaction in the block is not correctly signed by its sender.
+    UnsignedTransaction,
 }
 
 impl fmt::Display for ValidationError {
@@ -124,6 +148,9 @@ impl fmt::Display for ValidationError {
             Self::ZeroAmount => "transaction amount must be greater than zero",
             Self::GenesisHasParent => "genesis block cannot have a parent",
             Self::MissingParent => "non-genesis block must reference a parent",
+            Self::UnsignedTransaction => {
+                "every transaction in a block must be signed by the account it debits"
+            }
         };
 
         f.write_str(message)
@@ -215,5 +242,78 @@ mod tests {
             block.validate_structure(),
             Err(ValidationError::MissingParent)
         );
+    }
+}
+
+/// Helpers for the crate's own tests.
+///
+/// A transaction in a block must be signed, so every test that only cares about
+/// something else still needs a signature. Writing that fixture once is the
+/// difference between a test suite that reads as its subject and one that reads
+/// as setup.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use crate::identity::{Address, Identity};
+    use crate::signed_transaction::SignedTransaction;
+
+    /// The network id used by test fixtures.
+    pub(crate) const TEST_NETWORK: [u8; 32] = [0u8; 32];
+
+    /// The address of the test identity seeded with `byte`.
+    ///
+    /// Derived, never assumed: an address is a hash of the key, so it is not the
+    /// seed byte. Writing `Address::from_bytes([byte; 32])` as the sender is the
+    /// mistake this function exists to prevent — it produces a transaction whose
+    /// signature belongs to a different account.
+    pub(crate) fn address_of(byte: u8) -> Address {
+        Identity::from_secret_bytes([byte; 32]).address()
+    }
+
+    /// A transfer from `sender` to `recipient`, signed by `sender`'s key.
+    pub(crate) fn signed_transfer(
+        sender: u8,
+        recipient: u8,
+        amount: u128,
+        nonce: u64,
+    ) -> SignedTransaction {
+        signed_transfer_on(TEST_NETWORK, sender, recipient, amount, nonce)
+    }
+
+    /// A genesis allocation: a body entry whose recipient and amount are read
+    /// and whose sender is not.
+    ///
+    /// A genesis has no earlier state to debit, so its body is not a transfer and
+    /// the transfer rule (sender != recipient) does not apply to it. It is still
+    /// a signed statement over the allocation itself, and
+    /// [`crate::signed_transaction::SignedTransaction::verify_allocation`] is what
+    /// checks it.
+    pub(crate) fn allocation(recipient: u8, amount: u128) -> SignedTransaction {
+        let identity = Identity::from_secret_bytes([recipient; 32]);
+
+        SignedTransaction::sign_allocation(&identity, TEST_NETWORK, identity.address(), amount, 1)
+            .expect("test allocation must sign")
+    }
+
+    /// A transfer signed for a specific network.
+    pub(crate) fn signed_transfer_on(
+        network_id: [u8; 32],
+        sender: u8,
+        recipient: u8,
+        amount: u128,
+        nonce: u64,
+    ) -> SignedTransaction {
+        let identity = Identity::from_secret_bytes([sender; 32]);
+
+        SignedTransaction::sign(
+            &identity,
+            network_id,
+            crate::Transaction {
+                sender: identity.address(),
+                recipient: Identity::from_secret_bytes([recipient; 32]).address(),
+                amount,
+                nonce,
+            },
+        )
+        .expect("test transaction must sign")
     }
 }

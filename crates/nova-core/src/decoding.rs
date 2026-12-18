@@ -6,7 +6,7 @@
 use cbor2::Value;
 
 use crate::block::BlockHash;
-use crate::identity::{Address, ADDRESS_LENGTH};
+use crate::identity::{Address, PublicKey, Signature, ADDRESS_LENGTH};
 use crate::resource_limits::ResourceLimits;
 use crate::serialization::decode_deterministic_cbor_with_limits;
 use crate::{Block, BlockHeader, Transaction};
@@ -20,6 +20,9 @@ const MAX_DECODE_NESTING_DEPTH: usize = 64;
 const MAX_DECODE_COLLECTION_ITEMS: usize = 100_000;
 
 const TRANSACTION_FIELDS: &[&str] = &["schema_version", "sender", "recipient", "amount", "nonce"];
+
+const SIGNED_TRANSACTION_FIELDS: &[&str] =
+    &["schema_version", "transaction", "public_key", "signature"];
 
 const BLOCK_FIELDS: &[&str] = &[
     "schema_version",
@@ -450,6 +453,20 @@ fn decode_u128(value: &Value, field: &str) -> Result<u128, String> {
 }
 
 fn decode_transaction_value(value: &Value) -> Result<Transaction, String> {
+    decode_transaction_value_with_kind(value, true)
+}
+
+/// Decodes a transaction, optionally applying the transfer rule.
+///
+/// The transfer rule (sender and recipient differ) is a statement about
+/// transfers, not about the shape of the object. A genesis body is an
+/// allocation, which credits its own sender, so the rule is applied where the
+/// kind of entry is known instead of inside the decoder — a decoder that refuses
+/// a shape cannot be used to read the allocation that starts a chain.
+fn decode_transaction_value_with_kind(
+    value: &Value,
+    is_transfer: bool,
+) -> Result<Transaction, String> {
     let fields = extract_fields(value, TRANSACTION_FIELDS)?;
 
     decode_schema_version(fields[0])?;
@@ -461,11 +478,51 @@ fn decode_transaction_value(value: &Value) -> Result<Transaction, String> {
         nonce: decode_u64(fields[4], "nonce")?,
     };
 
-    transaction
-        .validate_structure()
-        .map_err(|error| error.to_string())?;
+    if is_transfer {
+        transaction
+            .validate_structure()
+            .map_err(|error| error.to_string())?;
+    }
 
     Ok(transaction)
+}
+
+/// Decodes a byte string of exactly `N` bytes.
+fn decode_bytes_fixed<const N: usize>(value: &Value, field: &str) -> Result<[u8; N], String> {
+    let bytes = value
+        .as_bytes()
+        .ok_or_else(|| format!("field '{field}' must be a byte string"))?;
+
+    bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| format!("field '{field}' must be exactly {N} bytes"))
+}
+
+fn decode_signed_transaction_value(
+    value: &Value,
+) -> Result<crate::signed_transaction::SignedTransaction, String> {
+    let fields = extract_fields(value, SIGNED_TRANSACTION_FIELDS)?;
+
+    decode_schema_version(fields[0])?;
+
+    // Shape only: whether this entry is a transfer or a genesis allocation is
+    // decided by the block that carries it, not by the entry alone.
+    let transaction = decode_transaction_value_with_kind(fields[1], false)?;
+
+    let public_key = PublicKey::from_bytes(decode_bytes_fixed(fields[2], "public_key")?)
+        .map_err(|error| error.to_string())?;
+
+    let signature = Signature::from_bytes(decode_bytes_fixed(fields[3], "signature")?);
+
+    let signed = crate::signed_transaction::SignedTransaction {
+        network_id: [0u8; 32],
+        transaction,
+        public_key,
+        signature,
+    };
+
+    Ok(signed)
 }
 
 fn decode_block_value(value: &Value, limits: &ResourceLimits) -> Result<Block, String> {
@@ -494,7 +551,7 @@ fn decode_block_value(value: &Value, limits: &ResourceLimits) -> Result<Block, S
     let mut transactions = Vec::with_capacity(transaction_values.len());
 
     for transaction_value in transaction_values {
-        transactions.push(decode_transaction_value(transaction_value)?);
+        transactions.push(decode_signed_transaction_value(transaction_value)?);
     }
 
     let block = Block {
@@ -521,6 +578,10 @@ mod tests {
 
     use crate::serialization::{encode_block, encode_transaction};
 
+    fn sample_signed_transaction() -> crate::signed_transaction::SignedTransaction {
+        crate::test_support::signed_transfer(1, 2, 100, 1)
+    }
+
     fn sample_transaction() -> Transaction {
         Transaction {
             sender: Address::from_bytes([1u8; 32]),
@@ -539,7 +600,7 @@ mod tests {
                 state_root: [5u8; 32],
                 timestamp_unix_seconds: 1_700_000_000,
             },
-            transactions: vec![sample_transaction()],
+            transactions: vec![sample_signed_transaction()],
         }
     }
 

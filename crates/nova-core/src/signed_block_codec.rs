@@ -20,7 +20,7 @@ use crate::block::BlockHash;
 use crate::decoding::decode_block_with_limits;
 use crate::identity::{PublicKey, Signature};
 use crate::resource_limits::ResourceLimits;
-use crate::serialization::decode_deterministic_cbor_with_limits;
+use crate::serialization::{decode_deterministic_cbor_with_limits, SignedTransactionWire};
 use crate::signed_block::SignedBlock;
 
 /// Schema version of the signed block wire format.
@@ -75,16 +75,7 @@ struct BlockWire<'a> {
     merkle_root: ByteString<'a>,
     state_root: ByteString<'a>,
     timestamp_unix_seconds: u64,
-    transactions: Vec<TransactionWire<'a>>,
-}
-
-#[derive(Serialize)]
-struct TransactionWire<'a> {
-    schema_version: u64,
-    sender: ByteString<'a>,
-    recipient: ByteString<'a>,
-    amount: u128,
-    nonce: u64,
+    transactions: Vec<SignedTransactionWire<'a>>,
 }
 
 fn limits() -> ResourceLimits {
@@ -128,13 +119,7 @@ pub fn encode_signed_block(signed: &SignedBlock) -> Result<Vec<u8>, String> {
                 .block
                 .transactions
                 .iter()
-                .map(|transaction| TransactionWire {
-                    schema_version: crate::serialization::SCHEMA_VERSION,
-                    sender: ByteString(transaction.sender.as_bytes()),
-                    recipient: ByteString(transaction.recipient.as_bytes()),
-                    amount: transaction.amount,
-                    nonce: transaction.nonce,
-                })
+                .map(SignedTransactionWire::from)
                 .collect(),
         },
     };
@@ -298,11 +283,11 @@ fn decode_fixed<const N: usize>(
 mod tests {
     use super::*;
     use crate::hashing::HashAlgorithm;
-    use crate::identity::{Address, Identity};
+    use crate::identity::Identity;
     use crate::merkle::merkle_root;
     use crate::state::State;
     use crate::state_root::state_root;
-    use crate::{Block, BlockHeader, Transaction};
+    use crate::{Block, BlockHeader};
 
     const NETWORK: [u8; 32] = [8u8; 32];
     const ALGORITHM: HashAlgorithm = HashAlgorithm::Blake3;
@@ -320,16 +305,30 @@ mod tests {
                 state_root: [0u8; 32],
                 timestamp_unix_seconds: 1_700_000_000 + height,
             },
-            transactions: vec![Transaction {
-                sender: Address::from_bytes([1u8; 32]),
-                recipient: Address::from_bytes([2u8; 32]),
-                amount,
-                nonce: height + 1,
+            // A height-0 block is a genesis, and a genesis body is the initial
+            // allocation rather than a transfer.
+            transactions: vec![if height == 0 {
+                crate::test_support::allocation(2, amount)
+            } else {
+                crate::test_support::signed_transfer(1, 2, amount, height + 1)
             }],
         };
 
         block.header.merkle_root = merkle_root(ALGORITHM, &block.transactions).unwrap();
-        block.header.state_root = state_root(ALGORITHM, &State::new()).unwrap();
+
+        // A genesis commits to the state its allocation produces; any later block
+        // commits to whatever state the test gives it.
+        let state = if height == 0 {
+            let mut state = State::new();
+            state
+                .credit(crate::test_support::address_of(2), amount)
+                .unwrap();
+            state
+        } else {
+            State::new()
+        };
+
+        block.header.state_root = state_root(ALGORITHM, &state).unwrap();
 
         let parent = block.header.parent;
         SignedBlock::sign(ALGORITHM, &identity(), NETWORK, block, parent).unwrap()
@@ -353,12 +352,7 @@ mod tests {
                 state_root: [0u8; 32],
                 timestamp_unix_seconds: 1_700_000_001,
             },
-            transactions: vec![Transaction {
-                sender: Address::from_bytes([1u8; 32]),
-                recipient: Address::from_bytes([2u8; 32]),
-                amount: 50,
-                nonce: 1,
-            }],
+            transactions: vec![crate::test_support::signed_transfer(1, 2, 50, 1)],
         };
         block.header.merkle_root = merkle_root(ALGORITHM, &block.transactions).unwrap();
 

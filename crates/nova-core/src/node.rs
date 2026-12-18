@@ -468,8 +468,8 @@ fn genesis_allocation(signed: &SignedBlock) -> Result<Genesis, GenesisError> {
         .transactions
         .iter()
         .map(|transaction| crate::genesis::GenesisAllocation {
-            address: transaction.recipient,
-            balance: transaction.amount,
+            address: transaction.transaction.recipient,
+            balance: transaction.transaction.amount,
         })
         .collect();
 
@@ -517,7 +517,7 @@ mod tests {
     use crate::state::State;
     use crate::state_root::state_root;
     use crate::store::StoreError;
-    use crate::{Block, BlockHeader, Transaction};
+    use crate::{Block, BlockHeader};
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::path::PathBuf;
@@ -529,11 +529,21 @@ mod tests {
         Identity::from_secret_bytes([51u8; 32])
     }
 
+    /// The address of the test identity seeded with `byte`.
+    ///
+    /// Derived from the key, not written as `[byte; 32]`: an address is a hash of
+    /// the public key, so a fixture that invents one produces a funded account
+    /// that no key can spend from — which is exactly what a genesis allocation
+    /// must not look like once transactions are signed.
     fn address(byte: u8) -> Address {
-        Address::from_bytes([byte; 32])
+        crate::test_support::address_of(byte)
     }
 
-    fn block(height: u64, parent: Option<BlockHash>, transactions: Vec<Transaction>) -> Block {
+    fn block(
+        height: u64,
+        parent: Option<BlockHash>,
+        transactions: Vec<crate::signed_transaction::SignedTransaction>,
+    ) -> Block {
         let mut block = Block {
             header: BlockHeader {
                 height,
@@ -569,10 +579,13 @@ mod tests {
         height: u64,
         parent: Option<BlockHash>,
         state_before: &State,
-        transactions: Vec<Transaction>,
+        transactions: Vec<crate::signed_transaction::SignedTransaction>,
     ) -> Block {
         let mut next = state_before.clone();
-        next.apply_block(&transactions).unwrap();
+
+        for transaction in &transactions {
+            next.apply_transaction(&transaction.transaction).unwrap();
+        }
 
         let mut candidate = block(height, parent, transactions);
         candidate.header.state_root = state_root(ALGORITHM, &next).unwrap();
@@ -588,12 +601,7 @@ mod tests {
             None,
             // The allocation, written as the block's body: recipient is who gets
             // it, amount is how much. The sender field is not read on a genesis.
-            vec![Transaction {
-                sender: address(0),
-                recipient: address(1),
-                amount: 1_000_000,
-                nonce: 1,
-            }],
+            vec![crate::test_support::allocation(1, 1_000_000)],
         );
 
         candidate.header.state_root = state_root(ALGORITHM, &genesis_state()).unwrap();
@@ -606,7 +614,11 @@ mod tests {
         Node::new(MemoryStore::new(), authority(), ALGORITHM, NETWORK)
     }
 
-    fn child(parent: BlockHash, height: u64, transactions: Vec<Transaction>) -> SignedBlock {
+    fn child(
+        parent: BlockHash,
+        height: u64,
+        transactions: Vec<crate::signed_transaction::SignedTransaction>,
+    ) -> SignedBlock {
         SignedBlock::sign(
             ALGORITHM,
             &identity(),
@@ -623,7 +635,7 @@ mod tests {
         parent: BlockHash,
         height: u64,
         state_before: &State,
-        transactions: Vec<Transaction>,
+        transactions: Vec<crate::signed_transaction::SignedTransaction>,
     ) -> SignedBlock {
         SignedBlock::sign(
             ALGORITHM,
@@ -757,12 +769,7 @@ mod tests {
             genesis_hash,
             1,
             node.state(),
-            vec![Transaction {
-                sender: address(1),
-                recipient: address(3),
-                amount: 400,
-                nonce: 1,
-            }],
+            vec![crate::test_support::signed_transfer(1, 3, 400, 1)],
         );
         let second_hash = second.block_hash(ALGORITHM).unwrap();
 
@@ -789,16 +796,7 @@ mod tests {
             &identity(),
             NETWORK,
             {
-                let mut candidate = block(
-                    0,
-                    None,
-                    vec![Transaction {
-                        sender: address(0),
-                        recipient: address(4),
-                        amount: 7,
-                        nonce: 1,
-                    }],
-                );
+                let mut candidate = block(0, None, vec![crate::test_support::allocation(4, 7)]);
                 let mut state = State::new();
                 state.credit(address(4), 7).unwrap();
                 candidate.header.state_root = state_root(ALGORITHM, &state).unwrap();
@@ -831,12 +829,7 @@ mod tests {
         let mut bad = child(
             genesis_hash,
             1,
-            vec![Transaction {
-                sender: address(1),
-                recipient: address(3),
-                amount: 400,
-                nonce: 1,
-            }],
+            vec![crate::test_support::signed_transfer(1, 3, 400, 1)],
         );
         bad.block.header.state_root = state_root(ALGORITHM, node.state()).unwrap();
         bad = SignedBlock::sign(
@@ -890,12 +883,7 @@ mod tests {
             genesis_hash,
             1,
             node.state(),
-            vec![Transaction {
-                sender: address(1),
-                recipient: address(3),
-                amount: 400,
-                nonce: 1,
-            }],
+            vec![crate::test_support::signed_transfer(1, 3, 400, 1)],
         );
         let second_hash = second.block_hash(ALGORITHM).unwrap();
         node.accept_block(second).unwrap();
@@ -931,12 +919,7 @@ mod tests {
             genesis_hash,
             2,
             node.state(),
-            vec![Transaction {
-                sender: address(1),
-                recipient: address(3),
-                amount: 1,
-                nonce: 1,
-            }],
+            vec![crate::test_support::signed_transfer(1, 3, 1, 1)],
         );
         let orphan_hash = orphan.block_hash(ALGORITHM).unwrap();
         // Only the block is written, not the index entry at height 2: the node
@@ -977,16 +960,7 @@ mod tests {
         let mut node = empty_node();
 
         // The header says the state is empty; the body allocates a million.
-        let mut candidate = block(
-            0,
-            None,
-            vec![Transaction {
-                sender: address(0),
-                recipient: address(1),
-                amount: 1_000_000,
-                nonce: 1,
-            }],
-        );
+        let mut candidate = block(0, None, vec![crate::test_support::allocation(1, 1_000_000)]);
         candidate.header.state_root = state_root(ALGORITHM, &State::new()).unwrap();
         let lying = SignedBlock::sign(ALGORITHM, &identity(), NETWORK, candidate, None).unwrap();
 
@@ -1049,12 +1023,7 @@ mod tests {
         let mut bad = child(
             genesis_hash,
             1,
-            vec![Transaction {
-                sender: address(1),
-                recipient: address(3),
-                amount: 1,
-                nonce: 1,
-            }],
+            vec![crate::test_support::signed_transfer(1, 3, 1, 1)],
         );
         bad.block.header.state_root = state_root(ALGORITHM, node.state()).unwrap();
         bad = SignedBlock::sign(

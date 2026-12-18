@@ -23,7 +23,7 @@
 use std::fmt;
 
 use crate::hashing::{hash_bytes_with_domain, Hash256, HashAlgorithm, HashDomain};
-use crate::Transaction;
+use crate::signed_transaction::SignedTransaction;
 
 /// Domain string for a transaction leaf.
 const MERKLE_LEAF_DOMAIN: &[u8] = b"NOVA-MERKLE-LEAF\0";
@@ -116,8 +116,11 @@ impl MerkleProof {
 ///
 /// The encoding is fixed width throughout, so it is unambiguous without length
 /// prefixes: every field has exactly one representation.
-pub fn transaction_leaf_preimage(transaction: &Transaction) -> Vec<u8> {
-    let mut preimage = Vec::with_capacity(MERKLE_LEAF_DOMAIN.len() + 2 + 32 + 32 + 16 + 8);
+pub fn transaction_leaf_preimage(signed: &SignedTransaction) -> Vec<u8> {
+    let transaction = &signed.transaction;
+
+    let mut preimage =
+        Vec::with_capacity(MERKLE_LEAF_DOMAIN.len() + 2 + 32 + 32 + 16 + 8 + 32 + 64);
 
     preimage.extend_from_slice(MERKLE_LEAF_DOMAIN);
     preimage.extend_from_slice(&MERKLE_SCHEMA_VERSION.to_be_bytes());
@@ -126,15 +129,22 @@ pub fn transaction_leaf_preimage(transaction: &Transaction) -> Vec<u8> {
     preimage.extend_from_slice(&transaction.amount.to_be_bytes());
     preimage.extend_from_slice(&transaction.nonce.to_be_bytes());
 
+    // The signature is part of the leaf, not decoration on it. A block's merkle
+    // root must commit to the transfer *and* to the proof that the sender
+    // authorised it; a root over bare transfers would let a producer swap a
+    // signature for another one and keep the same root.
+    preimage.extend_from_slice(signed.public_key.as_bytes());
+    preimage.extend_from_slice(signed.signature.as_bytes());
+
     preimage
 }
 
 /// Computes the leaf hash of a transaction.
 pub fn transaction_leaf_hash(
     algorithm: HashAlgorithm,
-    transaction: &Transaction,
+    signed: &SignedTransaction,
 ) -> Result<[u8; MERKLE_HASH_BYTES], MerkleError> {
-    let preimage = transaction_leaf_preimage(transaction);
+    let preimage = transaction_leaf_preimage(signed);
 
     let hash = hash_bytes_with_domain(algorithm, HashDomain::Transaction, &preimage)
         .map_err(MerkleError::Hashing)?;
@@ -167,7 +177,7 @@ fn node_hash(
 /// Builds the leaf level of the tree.
 fn leaf_level(
     algorithm: HashAlgorithm,
-    transactions: &[Transaction],
+    transactions: &[SignedTransaction],
 ) -> Result<Vec<[u8; MERKLE_HASH_BYTES]>, MerkleError> {
     if transactions.is_empty() {
         return Err(MerkleError::EmptyTree);
@@ -184,7 +194,7 @@ fn leaf_level(
 /// An odd node is promoted unchanged to the next level rather than duplicated.
 pub fn merkle_root(
     algorithm: HashAlgorithm,
-    transactions: &[Transaction],
+    transactions: &[SignedTransaction],
 ) -> Result<[u8; MERKLE_HASH_BYTES], MerkleError> {
     let mut level = leaf_level(algorithm, transactions)?;
 
@@ -217,7 +227,7 @@ fn next_level(
 /// Builds an inclusion proof for the transaction at `index`.
 pub fn merkle_proof(
     algorithm: HashAlgorithm,
-    transactions: &[Transaction],
+    transactions: &[SignedTransaction],
     index: usize,
 ) -> Result<MerkleProof, MerkleError> {
     let mut level = leaf_level(algorithm, transactions)?;
@@ -259,7 +269,7 @@ pub fn merkle_proof(
 pub fn verify_merkle_proof(
     algorithm: HashAlgorithm,
     root: &[u8; MERKLE_HASH_BYTES],
-    transaction: &Transaction,
+    transaction: &SignedTransaction,
     index: usize,
     transaction_count: usize,
     proof: &MerkleProof,
@@ -300,7 +310,7 @@ pub fn verify_merkle_proof(
 /// Returns the root as a `Hash256`.
 pub fn merkle_root_hash(
     algorithm: HashAlgorithm,
-    transactions: &[Transaction],
+    transactions: &[SignedTransaction],
 ) -> Result<Hash256, MerkleError> {
     merkle_root(algorithm, transactions).map(Hash256)
 }
@@ -308,18 +318,14 @@ pub fn merkle_root_hash(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::identity::Address;
 
-    fn transaction(sender: u8, recipient: u8, amount: u128, nonce: u64) -> Transaction {
-        Transaction {
-            sender: Address::from_bytes([sender; 32]),
-            recipient: Address::from_bytes([recipient; 32]),
-            amount,
-            nonce,
-        }
+    use crate::signed_transaction::SignedTransaction;
+
+    fn transaction(sender: u8, recipient: u8, amount: u128, nonce: u64) -> SignedTransaction {
+        crate::test_support::signed_transfer(sender, recipient, amount, nonce)
     }
 
-    fn sample(count: u8) -> Vec<Transaction> {
+    fn sample(count: u8) -> Vec<SignedTransaction> {
         (0..count)
             .map(|index| transaction(index + 1, index + 100, 10 + u128::from(index), 1))
             .collect()
@@ -355,7 +361,7 @@ mod tests {
 
         for position in 0..base.len() {
             let mut changed = base.clone();
-            changed[position].amount += 1;
+            changed[position].transaction.amount += 1;
             let root = merkle_root(ALGORITHM, &changed).unwrap();
             assert_ne!(reference, root, "change at position {position} was ignored");
         }
@@ -435,7 +441,7 @@ mod tests {
         let proof = merkle_proof(ALGORITHM, &transactions, 3).unwrap();
 
         let mut forged = transactions[3].clone();
-        forged.amount += 1;
+        forged.transaction.amount += 1;
 
         assert!(
             verify_merkle_proof(ALGORITHM, &root, &forged, 3, transactions.len(), &proof).is_err()

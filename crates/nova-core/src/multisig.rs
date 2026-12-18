@@ -180,17 +180,13 @@ mod tests {
     use crate::hashing::HashAlgorithm;
     use crate::identity::Identity;
     use crate::signed_block::SignedBlock;
-    use crate::{BlockHeader, Transaction};
+    use crate::BlockHeader;
 
     const NETWORK: [u8; 32] = [3u8; 32];
     const ALGORITHM: HashAlgorithm = HashAlgorithm::Blake3;
 
     fn identity(byte: u8) -> Identity {
         Identity::from_secret_bytes([byte; 32])
-    }
-
-    fn address(byte: u8) -> Address {
-        Address::from_bytes([byte; 32])
     }
 
     fn block(height: u64) -> Block {
@@ -202,12 +198,7 @@ mod tests {
                 state_root: [0u8; 32],
                 timestamp_unix_seconds: 1_700_000_000,
             },
-            transactions: vec![Transaction {
-                sender: address(1),
-                recipient: address(2),
-                amount: 100,
-                nonce: 1,
-            }],
+            transactions: vec![crate::test_support::signed_transfer(1, 2, 100, 1)],
         }
     }
 

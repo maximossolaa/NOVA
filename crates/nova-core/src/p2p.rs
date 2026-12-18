@@ -718,7 +718,7 @@ mod tests {
     use crate::merkle::merkle_root;
     use crate::state::State;
     use crate::state_root::state_root;
-    use crate::{Block, BlockHeader, Transaction};
+    use crate::{Block, BlockHeader};
 
     const NETWORK: [u8; 32] = [3u8; 32];
     const OTHER_NETWORK: [u8; 32] = [4u8; 32];
@@ -729,7 +729,7 @@ mod tests {
     }
 
     fn address(byte: u8) -> Address {
-        Address::from_bytes([byte; 32])
+        crate::test_support::address_of(byte)
     }
 
     fn genesis() -> SignedBlock {
@@ -744,12 +744,7 @@ mod tests {
                 state_root: [0u8; 32],
                 timestamp_unix_seconds: 1_700_000_000,
             },
-            transactions: vec![Transaction {
-                sender: address(0),
-                recipient: address(1),
-                amount: 1_000,
-                nonce: 1,
-            }],
+            transactions: vec![crate::test_support::allocation(1, 1_000)],
         };
 
         block.header.merkle_root = merkle_root(ALGORITHM, &block.transactions).unwrap();

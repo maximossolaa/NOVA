@@ -129,7 +129,7 @@ impl ResourceLimits {
         }
 
         for transaction in &block.transactions {
-            self.validate_transaction(transaction)?;
+            self.validate_transaction(&transaction.transaction)?;
         }
 
         Ok(())
@@ -456,6 +456,10 @@ mod tests {
         }
     }
 
+    fn sample_signed_transaction() -> crate::signed_transaction::SignedTransaction {
+        crate::test_support::signed_transfer(1, 2, 100, 1)
+    }
+
     fn sample_block() -> Block {
         Block {
             header: BlockHeader {
@@ -465,7 +469,7 @@ mod tests {
                 state_root: [0u8; 32],
                 timestamp_unix_seconds: 1,
             },
-            transactions: vec![sample_transaction()],
+            transactions: vec![sample_signed_transaction()],
         }
     }
 
@@ -488,8 +492,8 @@ mod tests {
     fn rejects_block_above_transaction_limit() {
         let mut block = sample_block();
 
-        block.transactions.push(sample_transaction());
-        block.transactions.push(sample_transaction());
+        block.transactions.push(sample_signed_transaction());
+        block.transactions.push(sample_signed_transaction());
 
         assert!(test_limits().validate_block(&block).is_err());
     }

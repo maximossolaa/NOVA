@@ -227,8 +227,8 @@ pub fn validate_block<A: BlockAuthority>(
                 .transactions
                 .iter()
                 .map(|transaction| crate::genesis::GenesisAllocation {
-                    address: transaction.recipient,
-                    balance: transaction.amount,
+                    address: transaction.transaction.recipient,
+                    balance: transaction.transaction.amount,
                 })
                 .collect(),
         )
@@ -238,7 +238,7 @@ pub fn validate_block<A: BlockAuthority>(
         let mut next = state.clone();
 
         for transaction in &signed.block.transactions {
-            next.apply_transaction(transaction)
+            next.apply_transaction(&transaction.transaction)
                 .map_err(BlockValidationError::State)?;
         }
 
@@ -320,14 +320,20 @@ mod tests {
     use crate::identity::{Address, Identity};
     use crate::signed_block::{AcceptAllAuthority, SingleProducerAuthority};
     use crate::Block;
-    use crate::{BlockHeader, Transaction};
+    use crate::BlockHeader;
 
     const NETWORK: [u8; 32] = [5u8; 32];
     const OTHER_NETWORK: [u8; 32] = [6u8; 32];
     const ALGORITHM: HashAlgorithm = HashAlgorithm::Blake3;
 
+    /// The address of the test identity seeded with `byte`.
+    ///
+    /// Derived from the key, not written as `[byte; 32]`: an address is a hash of
+    /// the public key, so a fixture that invents one names an account no key can
+    /// spend from — and a genesis allocation credited to it is invisible to the
+    /// identity the same test signs with.
     fn address(byte: u8) -> Address {
-        Address::from_bytes([byte; 32])
+        crate::test_support::address_of(byte)
     }
 
     fn identity() -> Identity {
@@ -351,7 +357,10 @@ mod tests {
         state
     }
 
-    fn block_at(height: u64, transactions: Vec<Transaction>) -> Block {
+    fn block_at(
+        height: u64,
+        transactions: Vec<crate::signed_transaction::SignedTransaction>,
+    ) -> Block {
         Block {
             header: BlockHeader {
                 height,
@@ -372,8 +381,31 @@ mod tests {
         state_before: &State,
         signer: &Identity,
     ) -> SignedBlock {
-        let mut next = state_before.clone();
-        next.apply_block(&block.transactions).unwrap();
+        // The genesis allocates instead of spending, so applying its body as
+        // transfers would fail: a genesis has no earlier state to debit. Every
+        // later block spends balance that already exists.
+        let next = if crate::node::is_genesis(&block) {
+            crate::genesis::Genesis::new(
+                block
+                    .transactions
+                    .iter()
+                    .map(|transaction| crate::genesis::GenesisAllocation {
+                        address: transaction.transaction.recipient,
+                        balance: transaction.transaction.amount,
+                    })
+                    .collect(),
+            )
+            .and_then(|genesis| genesis.state())
+            .unwrap()
+        } else {
+            let mut next = state_before.clone();
+
+            for transaction in &block.transactions {
+                next.apply_transaction(&transaction.transaction).unwrap();
+            }
+
+            next
+        };
 
         // The header and the signed parent are the same value: a block that
         // named two different parents would have two ancestries.
@@ -390,23 +422,24 @@ mod tests {
     /// debit, so its body is read as the initial allocation and its header must
     /// commit to the state that allocation produces.
     fn valid_genesis() -> SignedBlock {
-        let mut block = block_at(0, vec![transfer(0, 2, 100, 1)]);
-
-        let mut state = State::new();
-        state.credit(address(2), 100).unwrap();
-        block.header.merkle_root = merkle_root(ALGORITHM, &block.transactions).unwrap();
-        block.header.state_root = state_root(ALGORITHM, &state).unwrap();
-
-        SignedBlock::sign(ALGORITHM, &identity(), NETWORK, block, None).unwrap()
+        // A genesis body is the allocation itself, so the block that carries it
+        // is built by the same helper as any other block: it derives the state
+        // root from what the body allocates.
+        signed_block(
+            block_at(0, vec![crate::test_support::allocation(2, 100)]),
+            None,
+            &State::new(),
+            &identity(),
+        )
     }
 
-    fn transfer(sender: u8, recipient: u8, amount: u128, nonce: u64) -> Transaction {
-        Transaction {
-            sender: address(sender),
-            recipient: address(recipient),
-            amount,
-            nonce,
-        }
+    fn transfer(
+        sender: u8,
+        recipient: u8,
+        amount: u128,
+        nonce: u64,
+    ) -> crate::signed_transaction::SignedTransaction {
+        crate::test_support::signed_transfer_on(NETWORK, sender, recipient, amount, nonce)
     }
 
     #[test]
@@ -426,6 +459,7 @@ mod tests {
         // The genesis allocation is the whole state; the funded state it was
         // validated against is not used, because a genesis does not spend from it.
         assert_eq!(validated.state.balance(&address(1)), 0);
+        // The allocation credits the recipient of the genesis body.
         assert_eq!(validated.state.balance(&address(2)), 100);
     }
 
@@ -541,7 +575,12 @@ mod tests {
         let mut candidate = block_at(1, vec![transfer(9, 2, 100, 1)]);
         let mut imagined = state_after_genesis();
         imagined.credit(address(9), 1_000).unwrap();
-        imagined.apply_block(&candidate.transactions).unwrap();
+
+        for transaction in &candidate.transactions {
+            imagined
+                .apply_transaction(&transaction.transaction)
+                .unwrap();
+        }
         candidate.header.parent = Some(genesis_hash);
         candidate.header.merkle_root = merkle_root(ALGORITHM, &candidate.transactions).unwrap();
         candidate.header.state_root = state_root(ALGORITHM, &imagined).unwrap();
@@ -572,7 +611,7 @@ mod tests {
         // A tampered block must fail at the signature step, not at the
         // authority step: otherwise a hostile peer learns the rule by probing.
         let mut signed = valid_genesis();
-        signed.block.transactions[0].amount += 1;
+        signed.block.transactions[0].transaction.amount += 1;
         // Recompute the root so the block passes the merkle check and reaches
         // the signature step: this test is about the order of the last two
         // steps, not about the merkle check.
@@ -592,9 +631,11 @@ mod tests {
                 None,
                 &authority,
             ),
-            Err(BlockValidationError::Signature(
-                SignedBlockError::SignatureVerificationFailed
-            ))
+            // The tampered allocation no longer verifies against its own
+            // signature, so the block is rejected at the structure step — before
+            // the block signature and therefore before the authority is asked.
+            // The order the test exists for still holds.
+            Err(BlockValidationError::InvalidStructure(_))
         ));
     }
 

@@ -4,15 +4,54 @@ use nova_core::block::BlockHash;
 use nova_core::decoding::{
     decode_block, decode_block_with_limits, decode_transaction, decode_transaction_with_limits,
 };
-use nova_core::identity::Address;
+use nova_core::identity::Identity;
 use nova_core::resource_limits::ResourceLimits;
 use nova_core::serialization::{encode_block, encode_transaction};
+use nova_core::signed_transaction::SignedTransaction;
 use nova_core::{Block, BlockHeader, Transaction};
 
-fn sample_transaction() -> Transaction {
+/// A transfer signed by the identity seeded with `sender`, addressed to the one
+/// seeded with `recipient`.
+///
+/// Addresses are derived from the keys, never written as `[byte; 32]`: an
+/// address is a hash of the public key, so an invented one names an account no
+/// key can spend from — and the block now checks that every transfer is signed by
+/// the account it debits.
+fn signed_transfer(
+    network_id: [u8; 32],
+    sender: u8,
+    recipient: u8,
+    amount: u128,
+    nonce: u64,
+) -> SignedTransaction {
+    let identity = Identity::from_secret_bytes([sender; 32]);
+
+    SignedTransaction::sign(
+        &identity,
+        network_id,
+        Transaction {
+            sender: identity.address(),
+            recipient: Identity::from_secret_bytes([recipient; 32]).address(),
+            amount,
+            nonce,
+        },
+    )
+    .expect("test transaction must sign")
+}
+
+/// The network every fixture block and every transfer inside it declares.
+const NETWORK: [u8; 32] = [0u8; 32];
+
+fn sample_transaction() -> SignedTransaction {
+    signed_transfer(NETWORK, 1, 2, 100, 1)
+}
+
+/// The bare transfer inside a signed transaction, for the tests that exercise
+/// the transaction codec itself rather than the block that carries it.
+fn bare_transaction() -> Transaction {
     Transaction {
-        sender: Address::from_bytes([1u8; 32]),
-        recipient: Address::from_bytes([2u8; 32]),
+        sender: Identity::from_secret_bytes([1u8; 32]).address(),
+        recipient: Identity::from_secret_bytes([2u8; 32]).address(),
         amount: 100,
         nonce: 1,
     }
@@ -62,7 +101,7 @@ fn block_value(transactions: Vec<Value>) -> Value {
 
 #[test]
 fn every_truncated_transaction_is_rejected() {
-    let bytes = encode_transaction(&sample_transaction()).unwrap();
+    let bytes = encode_transaction(&bare_transaction()).unwrap();
 
     for end in 0..bytes.len() {
         assert!(
@@ -88,7 +127,7 @@ fn every_truncated_block_is_rejected() {
 
 #[test]
 fn transaction_byte_limit_accepts_exact_size() {
-    let bytes = encode_transaction(&sample_transaction()).unwrap();
+    let bytes = encode_transaction(&bare_transaction()).unwrap();
 
     let limits = ResourceLimits {
         max_cbor_bytes: bytes.len(),
@@ -100,7 +139,7 @@ fn transaction_byte_limit_accepts_exact_size() {
 
 #[test]
 fn transaction_byte_limit_rejects_one_byte_below_size() {
-    let bytes = encode_transaction(&sample_transaction()).unwrap();
+    let bytes = encode_transaction(&bare_transaction()).unwrap();
 
     let limits = ResourceLimits {
         max_cbor_bytes: bytes.len() - 1,
@@ -244,7 +283,7 @@ fn rejects_block_with_invalid_transaction() {
 
 #[test]
 fn mutated_transaction_bytes_never_panic() {
-    let original = encode_transaction(&sample_transaction()).unwrap();
+    let original = encode_transaction(&bare_transaction()).unwrap();
 
     for index in 0..original.len() {
         let mut mutated = original.clone();
@@ -274,18 +313,8 @@ fn block_with_multiple_transactions_round_trips() {
 
     block.transactions = vec![
         sample_transaction(),
-        Transaction {
-            sender: Address::from_bytes([3u8; 32]),
-            recipient: Address::from_bytes([4u8; 32]),
-            amount: 500,
-            nonce: 2,
-        },
-        Transaction {
-            sender: Address::from_bytes([5u8; 32]),
-            recipient: Address::from_bytes([6u8; 32]),
-            amount: 900,
-            nonce: 3,
-        },
+        signed_transfer(NETWORK, 3, 4, 500, 2),
+        signed_transfer(NETWORK, 5, 6, 900, 3),
     ];
 
     let bytes = encode_block(&block).unwrap();

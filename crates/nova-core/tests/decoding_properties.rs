@@ -2,15 +2,63 @@ use nova_core::block::BlockHash;
 use nova_core::decoding::{
     decode_block, decode_block_with_limits, decode_transaction, decode_transaction_with_limits,
 };
-use nova_core::identity::Address;
+use nova_core::identity::{Address, Identity};
 use nova_core::resource_limits::ResourceLimits;
 use nova_core::serialization::{encode_block, encode_transaction};
+use nova_core::signed_transaction::SignedTransaction;
 use nova_core::{Block, BlockHeader, Transaction};
 
 use proptest::prelude::*;
 
 fn address_strategy() -> impl Strategy<Value = Address> {
     any::<[u8; 32]>().prop_map(Address::from_bytes)
+}
+
+/// A transfer signed by the identity seeded with `sender`, addressed to the one
+/// seeded with `recipient`.
+///
+/// The block now checks that every transfer is signed by the account it debits,
+/// so a property over blocks has to generate signed transfers. Addresses are
+/// derived from the keys, never invented.
+fn signed_transfer(
+    network_id: [u8; 32],
+    sender: u8,
+    recipient: u8,
+    amount: u128,
+    nonce: u64,
+) -> SignedTransaction {
+    let identity = Identity::from_secret_bytes([sender; 32]);
+
+    SignedTransaction::sign(
+        &identity,
+        network_id,
+        Transaction {
+            sender: identity.address(),
+            recipient: Identity::from_secret_bytes([recipient; 32]).address(),
+            amount,
+            nonce,
+        },
+    )
+    .expect("test transaction must sign")
+}
+
+/// The network every fixture block and every transfer inside it declares.
+const NETWORK: [u8; 32] = [0u8; 32];
+
+fn signed_transaction_strategy() -> impl Strategy<Value = SignedTransaction> {
+    (any::<u8>(), any::<u8>(), any::<u128>(), any::<u64>()).prop_map(
+        |(sender, recipient, amount, nonce)| {
+            // Two different seed bytes always give two different addresses, so a
+            // self transfer (which the transfer rule refuses) cannot be generated.
+            let recipient = if recipient == sender {
+                sender.wrapping_add(1)
+            } else {
+                recipient
+            };
+
+            signed_transfer(NETWORK, sender, recipient, amount.max(1), nonce)
+        },
+    )
 }
 
 fn transaction_strategy() -> impl Strategy<Value = Transaction> {
@@ -38,7 +86,7 @@ fn block_strategy() -> impl Strategy<Value = Block> {
         prop::array::uniform32(any::<u8>()),
         prop::array::uniform32(any::<u8>()),
         any::<u64>(),
-        prop::collection::vec(transaction_strategy(), 0..8),
+        prop::collection::vec(signed_transaction_strategy(), 0..8),
     )
         .prop_map(
             |(height, parent, merkle_root, timestamp, transactions)| Block {

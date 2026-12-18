@@ -212,12 +212,21 @@ pub fn block_hash_from_body(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::identity::Address;
-    use crate::{BlockHeader, Transaction};
+
+    use crate::BlockHeader;
 
     const NETWORK: [u8; 32] = [7u8; 32];
     const OTHER_NETWORK: [u8; 32] = [8u8; 32];
     const MERKLE: [u8; 32] = [9u8; 32];
+
+    fn signed_transaction(
+        sender: u8,
+        recipient: u8,
+        amount: u128,
+        nonce: u64,
+    ) -> crate::signed_transaction::SignedTransaction {
+        crate::test_support::signed_transfer_on(NETWORK, sender, recipient, amount, nonce)
+    }
 
     fn block(height: u64, timestamp: u64) -> Block {
         Block {
@@ -241,12 +250,7 @@ mod tests {
                 state_root: MERKLE,
                 timestamp_unix_seconds: timestamp,
             },
-            transactions: vec![Transaction {
-                sender: Address::from_bytes([1u8; 32]),
-                recipient: Address::from_bytes([2u8; 32]),
-                amount: 1,
-                nonce: 0,
-            }],
+            transactions: vec![signed_transaction(1, 2, 1, 0)],
         }
     }
 
@@ -415,7 +419,7 @@ mod tests {
         let one = block_with_one_transaction(1, 1000);
 
         let mut other = one.clone();
-        other.transactions[0].amount = 2;
+        other.transactions[0].transaction.amount = 2;
 
         let first = block_hash_from_body(HashAlgorithm::Blake3, &NETWORK, &one, None).unwrap();
         let second = block_hash_from_body(HashAlgorithm::Blake3, &NETWORK, &other, None).unwrap();

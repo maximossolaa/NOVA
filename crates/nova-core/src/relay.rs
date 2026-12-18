@@ -203,7 +203,7 @@ mod tests {
     use crate::state::State;
     use crate::state_root::state_root;
     use crate::store::{BlockStore, StoreError};
-    use crate::{Block, BlockHeader, Transaction};
+    use crate::{Block, BlockHeader};
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::path::PathBuf;
@@ -216,7 +216,7 @@ mod tests {
     }
 
     fn address(byte: u8) -> Address {
-        Address::from_bytes([byte; 32])
+        crate::test_support::address_of(byte)
     }
 
     #[derive(Default)]
@@ -300,7 +300,11 @@ mod tests {
         state
     }
 
-    fn block(height: u64, parent: Option<BlockHash>, transactions: Vec<Transaction>) -> Block {
+    fn block(
+        height: u64,
+        parent: Option<BlockHash>,
+        transactions: Vec<crate::signed_transaction::SignedTransaction>,
+    ) -> Block {
         Block {
             header: BlockHeader {
                 height,
@@ -314,16 +318,7 @@ mod tests {
     }
 
     fn genesis() -> SignedBlock {
-        let mut candidate = block(
-            0,
-            None,
-            vec![Transaction {
-                sender: address(0),
-                recipient: address(1),
-                amount: 1_000_000,
-                nonce: 1,
-            }],
-        );
+        let mut candidate = block(0, None, vec![crate::test_support::allocation(1, 1_000_000)]);
         candidate.header.merkle_root = merkle_root(ALGORITHM, &candidate.transactions).unwrap();
         candidate.header.state_root = state_root(ALGORITHM, &genesis_state()).unwrap();
 
@@ -334,10 +329,13 @@ mod tests {
         parent: BlockHash,
         height: u64,
         state_before: &State,
-        transactions: Vec<Transaction>,
+        transactions: Vec<crate::signed_transaction::SignedTransaction>,
     ) -> SignedBlock {
         let mut next = state_before.clone();
-        next.apply_block(&transactions).unwrap();
+
+        for transaction in &transactions {
+            next.apply_transaction(&transaction.transaction).unwrap();
+        }
 
         let mut candidate = block(height, Some(parent), transactions);
         candidate.header.merkle_root = merkle_root(ALGORITHM, &candidate.transactions).unwrap();
@@ -346,13 +344,12 @@ mod tests {
         SignedBlock::sign(ALGORITHM, &identity(), NETWORK, candidate, Some(parent)).unwrap()
     }
 
-    fn transfer(sender: u8, recipient: u8, amount: u128) -> Transaction {
-        Transaction {
-            sender: address(sender),
-            recipient: address(recipient),
-            amount,
-            nonce: 1,
-        }
+    fn transfer(
+        sender: u8,
+        recipient: u8,
+        amount: u128,
+    ) -> crate::signed_transaction::SignedTransaction {
+        crate::test_support::signed_transfer_on(NETWORK, sender, recipient, amount, 1)
     }
 
     #[test]

@@ -394,11 +394,11 @@ impl BlockStore {
 mod tests {
     use super::*;
     use crate::hashing::HashAlgorithm;
-    use crate::identity::{Address, Identity};
+    use crate::identity::Identity;
     use crate::merkle::merkle_root;
     use crate::state::State;
     use crate::state_root::state_root;
-    use crate::{Block, BlockHeader, Transaction};
+    use crate::{Block, BlockHeader};
 
     const NETWORK: [u8; 32] = [7u8; 32];
     const ALGORITHM: HashAlgorithm = HashAlgorithm::Blake3;
@@ -435,16 +435,27 @@ mod tests {
                 state_root: [0u8; 32],
                 timestamp_unix_seconds: 1_700_000_000 + height,
             },
-            transactions: vec![Transaction {
-                sender: Address::from_bytes([1u8; 32]),
-                recipient: Address::from_bytes([2u8; 32]),
-                amount,
-                nonce: height + 1,
+            // A height-0 block is a genesis: its body is the initial allocation.
+            transactions: vec![if height == 0 {
+                crate::test_support::allocation(2, amount)
+            } else {
+                crate::test_support::signed_transfer(1, 2, amount, height + 1)
             }],
         };
 
         block.header.merkle_root = merkle_root(ALGORITHM, &block.transactions).unwrap();
-        block.header.state_root = state_root(ALGORITHM, &State::new()).unwrap();
+
+        let state = if height == 0 {
+            let mut state = State::new();
+            state
+                .credit(crate::test_support::address_of(2), amount)
+                .unwrap();
+            state
+        } else {
+            State::new()
+        };
+
+        block.header.state_root = state_root(ALGORITHM, &state).unwrap();
 
         let parent = block.header.parent;
         SignedBlock::sign(ALGORITHM, &identity(), NETWORK, block, parent).unwrap()

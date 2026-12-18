@@ -369,8 +369,8 @@ impl BlockAuthority for SingleProducerAuthority {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::identity::Address;
-    use crate::{BlockHeader, Transaction};
+
+    use crate::BlockHeader;
 
     const NETWORK: [u8; 32] = [3u8; 32];
     const OTHER_NETWORK: [u8; 32] = [4u8; 32];
@@ -393,11 +393,12 @@ mod tests {
                 state_root: [0u8; 32],
                 timestamp_unix_seconds: timestamp,
             },
-            transactions: vec![Transaction {
-                sender: Address::from_bytes([1u8; 32]),
-                recipient: Address::from_bytes([2u8; 32]),
-                amount: 100,
-                nonce: 0,
+            // Height 0 has no parent, so this is a genesis: its body is an
+            // allocation, not a transfer.
+            transactions: vec![if height == 0 {
+                crate::test_support::allocation(2, 100)
+            } else {
+                crate::test_support::signed_transfer(1, 2, 100, 1)
             }],
         }
     }
@@ -437,11 +438,16 @@ mod tests {
     #[test]
     fn changing_an_amount_invalidates_the_signature() {
         let mut candidate = signed();
-        candidate.block.transactions[0].amount += 1;
-        assert_eq!(
+        candidate.block.transactions[0].transaction.amount += 1;
+
+        // Two signatures cover an amount, and both must hold: the sender's over
+        // the transfer, and the producer's over the block that contains it. The
+        // sender's is checked first, because a block containing a transfer its
+        // owner did not sign is not a well-formed block at all.
+        assert!(matches!(
             candidate.verify_signature(ALGORITHM),
-            Err(SignedBlockError::SignatureVerificationFailed)
-        );
+            Err(SignedBlockError::InvalidBlock(_))
+        ));
     }
 
     #[test]
@@ -539,7 +545,7 @@ mod tests {
         // A block whose only transaction is a self transfer is structurally
         // invalid; signing it must fail before a signature exists.
         let mut invalid = block(1, 1000);
-        invalid.transactions[0].recipient = invalid.transactions[0].sender;
+        invalid.transactions[0].transaction.recipient = invalid.transactions[0].transaction.sender;
 
         assert!(matches!(
             SignedBlock::sign(ALGORITHM, &identity(), NETWORK, invalid, None),
@@ -597,16 +603,21 @@ mod tests {
         // A forged block must not be able to probe the authority rule: the
         // signature is checked first, so the error is about the signature.
         let mut candidate = signed();
-        candidate.block.transactions[0].amount += 1;
+        candidate.block.transactions[0].transaction.amount += 1;
 
         let authority = SingleProducerAuthority {
             producer_address: other_identity().address(),
         };
 
-        assert_eq!(
+        // The tampered transfer no longer verifies against its own signature, so
+        // the block is rejected at the structure step — before the block's
+        // signature and therefore before the authority is ever asked. The order
+        // the test exists for still holds; what changed is which step catches it
+        // first, and that is stricter, not looser.
+        assert!(matches!(
             candidate.verify_with_authority(ALGORITHM, &authority),
-            Err(SignedBlockError::SignatureVerificationFailed)
-        );
+            Err(SignedBlockError::InvalidBlock(_))
+        ));
     }
 
     #[test]

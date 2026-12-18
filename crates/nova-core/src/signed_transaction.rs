@@ -7,11 +7,19 @@
 
 use std::fmt;
 
-use crate::identity::{Identity, IdentityError, PublicKey, Signature, ADDRESS_LENGTH};
+use crate::identity::{Address, Identity, IdentityError, PublicKey, Signature, ADDRESS_LENGTH};
 use crate::resource_limits::{ResourceLimitError, ResourceLimits};
 use crate::Transaction;
 
 const SIGNED_TRANSACTION_DOMAIN: &[u8] = b"NOVA-SIGNED-TRANSACTION\0";
+
+/// Domain of the signature over a genesis allocation.
+///
+/// Separate from the transfer domain because the two say different things: a
+/// transfer debits an account that exists, an allocation creates one. One domain
+/// for both would let a signed allocation be replayed as a transfer, or the
+/// reverse.
+const ALLOCATION_DOMAIN: &[u8] = b"NOVA-GENESIS-ALLOCATION\0";
 const SIGNED_TRANSACTION_SCHEMA_VERSION: u16 = 1;
 
 const MAX_TRANSACTION_STRING_BYTES: usize = 64 * 1024;
@@ -37,6 +45,8 @@ pub enum SignedTransactionError {
     Identity(IdentityError),
     SenderPublicKeyMismatch,
     MessageTooLarge,
+    /// A genesis allocation that is not signed by the account it credits.
+    AllocationNotSignedByRecipient,
 }
 
 impl fmt::Display for SignedTransactionError {
@@ -56,6 +66,12 @@ impl fmt::Display for SignedTransactionError {
             }
             Self::MessageTooLarge => {
                 write!(f, "signed transaction message exceeds supported size")
+            }
+            Self::AllocationNotSignedByRecipient => {
+                write!(
+                    f,
+                    "a genesis allocation must be signed by the account it credits"
+                )
             }
         }
     }
@@ -120,6 +136,68 @@ impl SignedTransaction {
         })
     }
 
+    /// Signs a genesis allocation.
+    ///
+    /// A genesis body is not a list of transfers: it is the initial allocation,
+    /// and there is no earlier state to debit. The transfer rule (sender and
+    /// recipient differ) therefore does not apply, but the statement is still
+    /// signed — by the account it credits — so that the allocation cannot be
+    /// rewritten by whoever produces the block that carries it.
+    pub fn sign_allocation(
+        identity: &Identity,
+        network_id: [u8; 32],
+        recipient: Address,
+        amount: u128,
+        nonce: u64,
+    ) -> Result<Self, SignedTransactionError> {
+        if recipient != identity.address() {
+            return Err(SignedTransactionError::AllocationNotSignedByRecipient);
+        }
+
+        let message = allocation_signing_message(&network_id, &recipient, amount, nonce);
+
+        let signature = identity.sign_message(&message)?;
+
+        Ok(Self {
+            network_id,
+            transaction: Transaction {
+                sender: recipient,
+                recipient,
+                amount,
+                nonce,
+            },
+            public_key: identity.public_key(),
+            signature,
+        })
+    }
+
+    /// Verifies a genesis allocation.
+    ///
+    /// The signature must be the recipient's over the allocation itself. The
+    /// transfer rule is not applied, because an allocation is not a transfer.
+    pub fn verify_allocation(&self) -> Result<(), SignedTransactionError> {
+        if self.transaction.sender != self.transaction.recipient {
+            return Err(SignedTransactionError::InvalidTransaction(
+                "a genesis allocation must credit its own sender".to_string(),
+            ));
+        }
+
+        if self.public_key.address() != self.transaction.recipient {
+            return Err(SignedTransactionError::AllocationNotSignedByRecipient);
+        }
+
+        let message = allocation_signing_message(
+            &self.network_id,
+            &self.transaction.recipient,
+            self.transaction.amount,
+            self.transaction.nonce,
+        );
+
+        self.public_key.verify_message(&message, &self.signature)?;
+
+        Ok(())
+    }
+
     /// Verifies transaction structure, sender ownership and signature.
     pub fn verify(&self) -> Result<(), SignedTransactionError> {
         let limits = default_limits();
@@ -148,6 +226,29 @@ impl SignedTransaction {
 
         Ok(())
     }
+}
+
+/// Creates the deterministic message covered by an allocation signature.
+///
+/// Covered fields: allocation domain, schema version, network identifier,
+/// recipient, amount, nonce. The sender is not covered because on an allocation
+/// the sender *is* the recipient.
+fn allocation_signing_message(
+    network_id: &[u8; 32],
+    recipient: &Address,
+    amount: u128,
+    nonce: u64,
+) -> Vec<u8> {
+    let mut message = Vec::with_capacity(ALLOCATION_DOMAIN.len() + 2 + 32 + 32 + 16 + 8);
+
+    message.extend_from_slice(ALLOCATION_DOMAIN);
+    message.extend_from_slice(&SIGNED_TRANSACTION_SCHEMA_VERSION.to_be_bytes());
+    message.extend_from_slice(network_id);
+    message.extend_from_slice(recipient.as_bytes());
+    message.extend_from_slice(&amount.to_be_bytes());
+    message.extend_from_slice(&nonce.to_be_bytes());
+
+    message
 }
 
 /// Creates the deterministic message covered by the transaction signature.
