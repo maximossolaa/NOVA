@@ -43,11 +43,15 @@ A NOVA é uma iniciativa de pesquisa e desenvolvimento de uma infraestrutura mon
 ### O que existe em código (núcleo Rust)
 
 O repositório faz mais do que este README dizia até 17/12/2026. Em
-[`crates/nova-core`](crates/nova-core) existem, com 429 testes, `fmt` e `clippy -D warnings`
-limpos:
+[`crates/nova-core`](crates/nova-core) existem, com 429 testes na biblioteca e nos testes de
+integração, `fmt` e `clippy -D warnings` limpos:
 
 - **Formato de bloco** com hash real, árvore de Merkle no corpo, `state_root` comprometendo
   o estado resultante e assinatura Ed25519 com rede no domínio.
+- **Transações assinadas dentro do bloco**: cada transferência carrega a chave e a assinatura
+  de quem a faz, e a folha de Merkle compromete-se a essa assinatura. Um bloco não é bem
+  formado se uma transferência nele não for assinada pela conta que ela debita. A gênese é a
+  única exceção: seu corpo é a alocação inicial e tem domínio de assinatura próprio.
 - **Estado de contas** (saldo e nonce), aplicação atômica por bloco, compromisso
   determinístico do estado.
 - **Gênese que carrega a alocação inicial**: o nó reconstrói a cadeia e o estado a partir do
@@ -61,10 +65,11 @@ limpos:
 **O que não existe:** consenso (sem escolha de cadeia, sem finalidade, sem stake),
 descoberta de pares, taxas, emissão.
 
-> **Lacuna de segurança declarada:** as transações dentro de um bloco **não são assinadas**
-> nesta versão. Quem produz o bloco pode mover qualquer saldo sem que o dono assine nada. A
-> única coisa que protege o registro hoje é a honestidade do produtor. Análise e correção
-> proposta em [`docs/REVISAO-PROFUNDA-2026-12-17b.md`](docs/REVISAO-PROFUNDA-2026-12-17b.md) §2.
+> **Lacuna fechada em 18/12/2026.** Até 17/12 as transações dentro de um bloco não eram
+> assinadas, e quem produzia o bloco podia mover qualquer saldo sem que o dono assinasse
+> nada. A lacuna foi encontrada por sonda em
+> [`docs/REVISAO-PROFUNDA-2026-12-17b.md`](docs/REVISAO-PROFUNDA-2026-12-17b.md) §2 e
+> corrigida em `36eef3b`. Registro em [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 ### Pendências técnicas importantes
 - Mecanismo concreto de consenso híbrido e finalidade.

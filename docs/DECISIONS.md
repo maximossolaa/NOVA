@@ -30,6 +30,16 @@ Este documento separa decisões confirmadas de preferências, propostas e pergun
 | Código-fonte | Aprovada em 16/12/2026 | Apache License 2.0; arquivo `LICENSE` na raiz do repositório |
 | Documentação | Aprovada em 16/12/2026 | Creative Commons Attribution 4.0 International (CC BY 4.0), separada da licença do código; arquivo `LICENSE-DOCS` na raiz. Escopo e regras para contribuições descritos no README e CONTRIBUTING. |
 
+## Decisões de implementação do núcleo
+
+Estas não são escolhas de direção do projeto: são decisões técnicas tomadas dentro de uma direção já aprovada, registradas porque mudam o que o código aceita como válido.
+
+| Tema | Estado | Registro |
+|---|---|---|
+| Transação assinada dentro do bloco | **Implementada em 18/12/2026** (commit `36eef3b`) | `Block.transactions` é `Vec<SignedTransaction>`, não `Vec<Transaction>`. **Por quê:** a revisão profunda de 17/12 ([`REVISAO-PROFUNDA-2026-12-17b.md`](REVISAO-PROFUNDA-2026-12-17b.md) §2) mostrou uma sonda movendo saldo de uma conta sem a assinatura do dono; a única proteção era a honestidade do produtor. **Consequência:** o bloco só é bem formado se cada transferência estiver assinada pela conta que ela debita. **Custo:** muda o formato de wire (vetor CBOR regenerado) e invalida cadeias gravadas por versões anteriores. Feito agora porque não existe rede ainda. |
+| A folha de Merkle compromete-se à assinatura | **Implementada em 18/12/2026** | A pré-imagem da folha inclui `public_key` e `signature`, além da transferência. **Por quê:** uma raiz sobre transferências nuas permitiria ao produtor trocar uma assinatura por outra mantendo a mesma raiz. **Consequência:** trocar a assinatura muda a raiz e quebra o compromisso do header. |
+| Gênese é alocação, não transferência | **Implementada em 18/12/2026** | O corpo de um bloco de altura 0 sem pai é a alocação inicial. Ele tem domínio de assinatura próprio (`NOVA-GENESIS-ALLOCATION`) e funções próprias (`sign_allocation` / `verify_allocation`). **Por quê:** a regra "remetente ≠ destinatário" recusaria a própria alocação que cria a cadeia, porque uma gênese não tem estado anterior de onde debitar. **Consequência:** o decoder lê a forma sem aplicar a regra de transferência; quem decide se uma entrada é transferência ou alocação é o bloco que a carrega. |
+
 ## Preferências e princípios em discussão — não são especificações finais
 
 - Preferência pela opção adaptativa (D) para barreira de entrada de validadores.
