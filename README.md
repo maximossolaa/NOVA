@@ -30,6 +30,8 @@ A NOVA é uma iniciativa de pesquisa e desenvolvimento de uma infraestrutura mon
 - Integração opcional com stablecoins, mantendo NOVA como moeda nativa principal.
 - Projeto público e aberto desde o início; fundador inicial único, sem pressupor controle permanente.
 - Governança de desenvolvimento em modelo híbrido: revisão técnica por mantenedores e deliberação comunitária para mudanças relevantes do protocolo. O processo vinculante ainda está em elaboração.
+- Diferencial, direção aprovada em 17/12/2026: **registro que sobrevive e que se prova** — endereço e saldo que não quebram quando o esquema de assinatura muda, e registro que terceiros podem auditar sem confiar em custodiante. Ver [`docs/DIFERENCIAL-ESCOLHIDO.md`](docs/DIFERENCIAL-ESCOLHIDO.md). Formulação e escopo pendentes.
+- Consenso, aprovado em 17/12/2026: base Gasper (sorteio ponderado pelo stake, LMD-GHOST, finalidade Casper FFG com 2/3, slashing), com elegibilidade combinando depósito econômico e desempenho medido (Modelo C). Peso de voto estritamente linear ao stake, **sem teto de poder por operador**. Parâmetros pendentes.
 
 ### Preferências e propostas ainda não especificadas
 - Barreira adaptativa para validadores é a preferência atual do fundador, mas seus critérios não foram aprovados.
@@ -38,12 +40,43 @@ A NOVA é uma iniciativa de pesquisa e desenvolvimento de uma infraestrutura mon
 - Benefícios econômicos não devem comprar controle ilimitado de consenso ou governança.
 - Participantes podem apresentar sugestões e aconselhamento; isso não equivale a autoridade para impor decisões.
 
+### O que existe em código (núcleo Rust)
+
+O repositório faz mais do que este README dizia até 17/12/2026. Em
+[`crates/nova-core`](crates/nova-core) existem, com 429 testes na biblioteca e nos testes de
+integração, `fmt` e `clippy -D warnings` limpos:
+
+- **Formato de bloco** com hash real, árvore de Merkle no corpo, `state_root` comprometendo
+  o estado resultante e assinatura Ed25519 com rede no domínio.
+- **Transações assinadas dentro do bloco**: cada transferência carrega a chave e a assinatura
+  de quem a faz, e a folha de Merkle compromete-se a essa assinatura. Um bloco não é bem
+  formado se uma transferência nele não for assinada pela conta que ela debita. A gênese é a
+  única exceção: seu corpo é a alocação inicial e tem domínio de assinatura próprio.
+- **Estado de contas** (saldo e nonce), aplicação atômica por bloco, compromisso
+  determinístico do estado.
+- **Gênese que carrega a alocação inicial**: o nó reconstrói a cadeia e o estado a partir do
+  próprio store, sem que ninguém lhe diga qual é o estado.
+- **Armazenamento persistente** com ordem de gravação à prova de queda (bloco durável antes
+  do índice).
+- **Validação em ordem de custo** e nó mínimo que aceita, grava e recusa.
+- **P2P experimental**: mensagens com handshake que recusa outra rede na primeira mensagem,
+  limites por par, transporte TCP, e um relay que só repassa o que este nó aceitou.
+
+**O que não existe:** consenso (sem escolha de cadeia, sem finalidade, sem stake),
+descoberta de pares, taxas, emissão.
+
+> **Lacuna fechada em 18/12/2026.** Até 17/12 as transações dentro de um bloco não eram
+> assinadas, e quem produzia o bloco podia mover qualquer saldo sem que o dono assinasse
+> nada. A lacuna foi encontrada por sonda em
+> [`docs/REVISAO-PROFUNDA-2026-12-17b.md`](docs/REVISAO-PROFUNDA-2026-12-17b.md) §2 e
+> corrigida em `36eef3b`. Registro em [`docs/DECISIONS.md`](docs/DECISIONS.md).
+
 ### Pendências técnicas importantes
 - Mecanismo concreto de consenso híbrido e finalidade.
 - Política monetária completa e parâmetros de emissão.
 - Distribuição inicial e regras da reserva de desenvolvimento.
 - Modelo de validadores, staking, delegação, recompensas e penalidades.
-- Governança vinculante de atualizações, NIPs, quóruns e proteção contra concentração.
+- Governança vinculante de atualizações, NIPs, quóruns e processo de emergência.
 - Arquitetura de privacidade.
 - Escalabilidade, taxas e desempenho.
 - Stack de implementação e criptografia pós-quântica.

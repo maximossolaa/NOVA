@@ -1,0 +1,34 @@
+[package]
+name = "nova-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Experimental foundational data structures for the NOVA protocol"
+
+[lib]
+name = "nova_core"
+path = "src/lib.rs"
+
+[dependencies]
+cbor2 = "1.2.1"
+serde = { version = "1", features = ["derive"] }
+
+# Experimental cryptographic hashing candidates
+sha2 = "0.10"
+blake3 = "1"
+
+# Ed25519 digital signatures
+ed25519-dalek = {
+    version = "3.0.0",
+    default-features = false,
+    features = ["zeroize"]
+}
+
+# Operating-system cryptographically secure randomness
+getrandom = "0.4"
+
+# Explicit zeroization of temporary secret material
+zeroize = "1"
+
+[dev-dependencies]
+proptest = "1"
