@@ -295,6 +295,7 @@ mod tests {
             sender: identity.address(),
             recipient: crate::identity::Address::from_bytes([9u8; 32]),
             amount: 100,
+            fee: crate::MINIMUM_FEE,
             nonce: 1,
         };
 
@@ -425,6 +426,7 @@ mod tests {
             sender: identity.address(),
             recipient: crate::identity::Address::from_bytes([9u8; 32]),
             amount: 100,
+            fee: crate::MINIMUM_FEE,
             nonce: 1,
         };
 

@@ -21,7 +21,7 @@ use nova_core::signed_block_codec::decode_signed_block;
 use nova_core::signed_transaction::SignedTransaction;
 use nova_core::state::State;
 use nova_core::store::BlockStore;
-use nova_core::{Block, BlockHeader, Transaction};
+use nova_core::{Block, BlockHeader, Transaction, MINIMUM_FEE};
 
 /// The development network. Two nodes with different ids refuse each other's
 /// blocks, which is the point of having an id at all.
@@ -290,6 +290,7 @@ fn produce(options: &Options) -> Result<(), String> {
             sender: producer,
             recipient,
             amount,
+            fee: MINIMUM_FEE,
             nonce: node.state().nonce(&producer) + 1,
         },
     )

@@ -19,7 +19,14 @@ const MAX_DECODE_STRING_BYTES: usize = 64 * 1024;
 const MAX_DECODE_NESTING_DEPTH: usize = 64;
 const MAX_DECODE_COLLECTION_ITEMS: usize = 100_000;
 
-const TRANSACTION_FIELDS: &[&str] = &["schema_version", "sender", "recipient", "amount", "nonce"];
+const TRANSACTION_FIELDS: &[&str] = &[
+    "schema_version",
+    "sender",
+    "recipient",
+    "amount",
+    "fee",
+    "nonce",
+];
 
 const SIGNED_TRANSACTION_FIELDS: &[&str] =
     &["schema_version", "transaction", "public_key", "signature"];
@@ -475,7 +482,8 @@ fn decode_transaction_value_with_kind(
         sender: decode_address(fields[1], "sender")?,
         recipient: decode_address(fields[2], "recipient")?,
         amount: decode_u128(fields[3], "amount")?,
-        nonce: decode_u64(fields[4], "nonce")?,
+        fee: decode_u128(fields[4], "fee")?,
+        nonce: decode_u64(fields[5], "nonce")?,
     };
 
     if is_transfer {
@@ -613,6 +621,7 @@ mod tests {
             sender: Address::from_bytes([1u8; 32]),
             recipient: Address::from_bytes([2u8; 32]),
             amount: 100,
+            fee: crate::MINIMUM_FEE,
             nonce: 1,
         }
     }
@@ -765,6 +774,7 @@ mod tests {
     fn decodes_u128_maximum_amount() {
         let transaction = Transaction {
             amount: u128::MAX,
+            fee: crate::MINIMUM_FEE,
             ..sample_transaction()
         };
 

@@ -33,6 +33,7 @@ fn signed_transfer(
             sender: identity.address(),
             recipient: Identity::from_secret_bytes([recipient; 32]).address(),
             amount,
+            fee: nova_core::MINIMUM_FEE,
             nonce,
         },
     )
@@ -53,6 +54,7 @@ fn bare_transaction() -> Transaction {
         sender: Identity::from_secret_bytes([1u8; 32]).address(),
         recipient: Identity::from_secret_bytes([2u8; 32]).address(),
         amount: 100,
+        fee: nova_core::MINIMUM_FEE,
         nonce: 1,
     }
 }

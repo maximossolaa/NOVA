@@ -46,11 +46,27 @@ use crate::block::BlockHash;
 use crate::identity::Address;
 use crate::signed_transaction::SignedTransaction;
 
+/// The smallest fee a transfer may carry.
+///
+/// A floor, not a rate: it is what makes a block of free transactions impossible
+/// without pricing a real payment out of reach. With 8 decimal places (decided
+/// 18/12/2026) one unit is the smallest amount that exists, so no honest payment
+/// is made expensive by it. See `docs/PARAMETROS-ECONOMICOS-2026-12-18.md` §9.
+pub const MINIMUM_FEE: u128 = 1;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Transaction {
     pub sender: Address,
     pub recipient: Address,
     pub amount: u128,
+    /// The fee paid to the producer of the block that carries this transaction.
+    ///
+    /// Decided in 18/12/2026: proportional to the transaction's own size, with a
+    /// floor of [`MINIMUM_FEE`], and paid to the producer. Proportional to size
+    /// because the cost a transaction imposes is the space it occupies, not the
+    /// value it moves. The fee is inside the signed body, so a producer cannot
+    /// raise it after the fact.
+    pub fee: u128,
     pub nonce: u64,
 }
 
@@ -62,6 +78,13 @@ impl Transaction {
 
         if self.amount == 0 {
             return Err(ValidationError::ZeroAmount);
+        }
+
+        if self.fee < MINIMUM_FEE {
+            return Err(ValidationError::FeeBelowMinimum {
+                fee: self.fee,
+                minimum: MINIMUM_FEE,
+            });
         }
 
         Ok(())
@@ -142,6 +165,14 @@ pub enum ValidationError {
     ZeroAmount,
     GenesisHasParent,
     MissingParent,
+    /// A transaction's fee is below the floor, so a block of free transactions
+    /// would be possible.
+    FeeBelowMinimum {
+        /// The fee the transaction carries.
+        fee: u128,
+        /// The smallest fee the network accepts.
+        minimum: u128,
+    },
     /// A transaction in the block is not correctly signed by its sender.
     UnsignedTransaction {
         /// Position of the offending transaction in the block body.
@@ -155,6 +186,9 @@ impl fmt::Display for ValidationError {
             Self::SelfTransfer => "sender and recipient must be different",
             Self::ZeroAmount => "transaction amount must be greater than zero",
             Self::GenesisHasParent => "genesis block cannot have a parent",
+            Self::FeeBelowMinimum { fee, minimum } => {
+                return write!(f, "transaction fee {fee} is below the minimum of {minimum}");
+            }
             Self::MissingParent => "non-genesis block must reference a parent",
             Self::UnsignedTransaction { index } => {
                 return write!(
@@ -184,6 +218,7 @@ mod tests {
             sender: address(1),
             recipient: address(2),
             amount: 100,
+            fee: crate::MINIMUM_FEE,
             nonce: 1,
         };
 
@@ -196,6 +231,7 @@ mod tests {
             sender: address(1),
             recipient: address(2),
             amount: 0,
+            fee: crate::MINIMUM_FEE,
             nonce: 1,
         };
 
@@ -211,6 +247,7 @@ mod tests {
             sender: address(1),
             recipient: address(1),
             amount: 100,
+            fee: crate::MINIMUM_FEE,
             nonce: 1,
         };
 
@@ -322,6 +359,7 @@ pub(crate) mod test_support {
                 sender: identity.address(),
                 recipient: Identity::from_secret_bytes([recipient; 32]).address(),
                 amount,
+                fee: crate::MINIMUM_FEE,
                 nonce,
             },
         )

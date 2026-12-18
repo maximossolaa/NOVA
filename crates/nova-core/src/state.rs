@@ -358,6 +358,7 @@ mod tests {
             sender,
             recipient,
             amount,
+            fee: crate::MINIMUM_FEE,
             nonce,
         }
     }

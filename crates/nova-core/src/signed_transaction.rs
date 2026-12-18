@@ -164,6 +164,11 @@ impl SignedTransaction {
                 sender: recipient,
                 recipient,
                 amount,
+                // An allocation is not a payment and rewards no producer: the
+                // genesis has no sender to charge and no block to be paid for. The
+                // floor applies to transfers, which is where a block could
+                // otherwise be filled for free.
+                fee: 0,
                 nonce,
             },
             public_key: identity.public_key(),
@@ -347,6 +352,7 @@ mod tests {
             sender: identity.address(),
             recipient: Address::from_bytes([9u8; 32]),
             amount: 100,
+            fee: crate::MINIMUM_FEE,
             nonce: 1,
         }
     }
@@ -418,6 +424,7 @@ mod tests {
 
         let transaction = Transaction {
             amount: 0,
+            fee: crate::MINIMUM_FEE,
             ..test_transaction(&identity)
         };
 

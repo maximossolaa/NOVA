@@ -452,6 +452,7 @@ mod tests {
             sender: Address::from_bytes([1u8; 32]),
             recipient: Address::from_bytes([2u8; 32]),
             amount: 100,
+            fee: crate::MINIMUM_FEE,
             nonce: 1,
         }
     }

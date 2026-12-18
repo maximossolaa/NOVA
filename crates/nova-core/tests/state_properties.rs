@@ -26,6 +26,7 @@ fn transaction_strategy() -> impl Strategy<Value = Transaction> {
             sender,
             recipient,
             amount,
+            fee: nova_core::MINIMUM_FEE,
             nonce,
         })
         // A self transfer is structurally invalid, so it never reaches state.

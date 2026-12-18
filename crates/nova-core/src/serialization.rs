@@ -92,6 +92,7 @@ pub fn encode_transaction(transaction: &Transaction) -> Result<Vec<u8>, String> 
         sender: ByteString(transaction.sender.as_bytes()),
         recipient: ByteString(transaction.recipient.as_bytes()),
         amount: transaction.amount,
+        fee: transaction.fee,
         nonce: transaction.nonce,
     };
 
@@ -230,6 +231,9 @@ pub(crate) struct TransactionWire<'a> {
     sender: ByteString<'a>,
     recipient: ByteString<'a>,
     amount: u128,
+    /// The fee paid to the block's producer. Inside the signed body, so a
+    /// producer cannot raise it after the sender agreed to it.
+    fee: u128,
     nonce: u64,
 }
 
@@ -257,6 +261,7 @@ impl<'a> From<&'a crate::signed_transaction::SignedTransaction> for SignedTransa
                 sender: ByteString(signed.transaction.sender.as_bytes()),
                 recipient: ByteString(signed.transaction.recipient.as_bytes()),
                 amount: signed.transaction.amount,
+                fee: signed.transaction.fee,
                 nonce: signed.transaction.nonce,
             },
             public_key: ByteString(signed.public_key.as_bytes()),
@@ -296,6 +301,7 @@ mod tests {
             sender: Address::from_bytes([1u8; 32]),
             recipient: Address::from_bytes([2u8; 32]),
             amount: 100,
+            fee: crate::MINIMUM_FEE,
             nonce: 7,
         }
     }
@@ -406,7 +412,10 @@ mod tests {
             .collect::<String>();
 
         let expected = concat!(
-            "a5",
+            // The map now carries one more entry: the fee, inside the signed body.
+            "a6",
+            "63666565",
+            "01",
             "656e6f6e6365",
             "07",
             "66616d6f756e74",
@@ -450,12 +459,12 @@ mod tests {
             "89075752b332958e06d3eb0aeba4dd70fe7871a701014df7fe917c8b74cfbbb6",
             "2dc975c92521096a7075626c69635f6b657958208139770ea87d175f56a35466",
             "c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b3946b7472616e73616374696f6e",
-            "a5656e6f6e63650166616d6f756e7418646673656e6465725820c751de9c4652",
-            "08c97d916e20ef38d8e823e8c73cecf5d980c4af1d7fc07d71b7697265636970",
-            "69656e745820c751de9c465208c97d916e20ef38d8e823e8c73cecf5d980c4af",
-            "1d7fc07d71b76e736368656d615f76657273696f6e016e736368656d615f7665",
-            "7273696f6e016e736368656d615f76657273696f6e017674696d657374616d70",
-            "5f756e69785f7365636f6e647301",
+            "a66366656500656e6f6e63650166616d6f756e7418646673656e6465725820c7",
+            "51de9c465208c97d916e20ef38d8e823e8c73cecf5d980c4af1d7fc07d71b769",
+            "726563697069656e745820c751de9c465208c97d916e20ef38d8e823e8c73cec",
+            "f5d980c4af1d7fc07d71b76e736368656d615f76657273696f6e016e73636865",
+            "6d615f76657273696f6e016e736368656d615f76657273696f6e017674696d65",
+            "7374616d705f756e69785f7365636f6e647301",
         );
 
         assert_eq!(actual, expected);

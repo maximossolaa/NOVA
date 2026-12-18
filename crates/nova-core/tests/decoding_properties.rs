@@ -36,6 +36,7 @@ fn signed_transfer(
             sender: identity.address(),
             recipient: Identity::from_secret_bytes([recipient; 32]).address(),
             amount,
+            fee: nova_core::MINIMUM_FEE,
             nonce,
         },
     )
@@ -76,6 +77,7 @@ fn transaction_strategy() -> impl Strategy<Value = Transaction> {
             sender,
             recipient,
             amount: amount.max(1),
+            fee: nova_core::MINIMUM_FEE,
             nonce,
         })
 }
